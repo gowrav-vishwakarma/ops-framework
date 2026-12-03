@@ -294,6 +294,17 @@ export abstract class CrudService<
     return countRows(t, sql, replacements);
   }
 
+  /**
+   * A create or update may not leave its records outside the caller's wall (`wall`): a partner's lead assigned to
+   * another network, a row moved out of reach. Refused (403) inside the transaction, so nothing of it stays. One count.
+   */
+  private async keepInsideWall(ctx: ReqCtx<U>, ids: number[], t: Transaction): Promise<void> {
+    const wall = this.wall(ctx);
+    if (!wall || !ids.length) return;
+    const inside = await this.model.count({ where: { [Op.and]: [wall, { id: { [Op.in]: ids } }] } as WhereOptions, transaction: t });
+    if (inside < new Set(ids).size) throw new ForbiddenException(`This ${this.label.toLowerCase()} would be outside what you can reach`);
+  }
+
   /** The plane's pin (the company), its wall, plus the reach of the granted permission's scope. An unknown scope is denied. */
   scopeWhere(ctx: ReqCtx<U>): WhereOptions {
     const scope = this.scopeMap.get(ctx.scope) ?? (ctx.scope === 'all' ? (allScope as ScopeDef) : undefined);
@@ -586,6 +597,7 @@ export abstract class CrudService<
         await c.row.save({ transaction: t });
       }, { builtIn: this.writeChecks('create', 'Create') });
       await this.afterSave(c);
+      await this.keepInsideWall(ctx, [c.row.get('id') as number], t);
       await this.afterWrite(c, 'create');
       await this.record(t, ctx, c.row.get('id') as number, 'create', this.snapshot(c.row.get({ plain: true }) as Attrs));
       result = c.result;
@@ -647,6 +659,7 @@ export abstract class CrudService<
         }
         await this.runPhaseMany(passed, 'after');
         await this.afterSaveMany(passed as never);
+        await this.keepInsideWall(ctx, passed.map((c) => c.row.get('id') as number), t);
         await this.afterWriteMany(passed as never, 'create');
         await this.recordMany(t, ctx, passed.map((c) => ({ entityId: c.row.get('id') as number, event: 'create', data: this.snapshot(c.row.get({ plain: true }) as Attrs) })));
         for (const c of passed) outcomes[c.index] = { index: c.index, ok: true, errors: {}, id: c.row.get('id') as number };
@@ -673,6 +686,7 @@ export abstract class CrudService<
         await c.row.save({ transaction: t });
       }, { builtIn: this.writeChecks('update', 'Edit', notEditable) });
       await this.afterSave(c);
+      await this.keepInsideWall(ctx, [id], t);
       const changes = this.diff(c.row, before);
       if (Object.keys(changes).length) {
         await this.afterWrite(c, 'update');

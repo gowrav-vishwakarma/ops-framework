@@ -33,4 +33,18 @@ describe("the control plane's wall (FrameworkOptions.admin.wall)", () => {
     expect(svc.scopeWhere(ctx('partner'))).toEqual({ partnerId: 9 });
     expect(svc.scopeWhere(ctx('bare'))).toEqual({});
   });
+
+  it('a create or update that would leave its records outside the wall is refused (403); inside, or no wall, it goes on', async () => {
+    const svc = service(() => ({ partnerId: 9 }));
+    let inside = 1;
+    const counted: unknown[] = [];
+    Object.assign(svc, { label: 'Lead', model: { name: 'Lead', count: (options: unknown) => (counted.push(options), Promise.resolve(inside)) } });
+    const keep = (ids: number[]) => (svc as unknown as { keepInsideWall(ctx: unknown, ids: number[], t: unknown): Promise<void> }).keepInsideWall(ctx(), ids, {});
+    await expect(keep([4])).resolves.toBeUndefined();
+    inside = 1;
+    await expect(keep([4, 5])).rejects.toThrow('This lead would be outside what you can reach');
+    expect(counted).toHaveLength(2);
+    const none = service(() => null) as unknown as { keepInsideWall(ctx: unknown, ids: number[], t: unknown): Promise<void> };
+    await expect(none.keepInsideWall(ctx(), [4], {})).resolves.toBeUndefined();
+  });
 });

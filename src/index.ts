@@ -96,6 +96,7 @@ export * from './crud/op-context.js';
 export { opsFolder } from './crud/ops-loader.js';
 export * from './crud/status-actions.js';
 export { CrudService, type CreateManyOptions, type CreateManyOutcome } from './crud/crud.service.js';
+export { needsAnalyze, statisticsSettled, type FreshStatisticsOptions } from './db/fresh-statistics.js';
 export * from './crud/tenant-crud.service.js';
 export * from './crud/control-crud.service.js';
 

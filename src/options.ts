@@ -1,3 +1,4 @@
+import type { FreshStatisticsOptions } from './db/fresh-statistics.js';
 import type { CacheRule } from './cache/cache-rules.js';
 import type { Model } from 'sequelize-typescript';
 import type { AdminUser, AuthUser } from './auth/auth-user.js';
@@ -168,6 +169,12 @@ export interface FrameworkOptions {
    * under `prefix`. Without `redis` a key is ignored (logged once).
    */
   idempotency?: { redis?: { url: string } | null; prefix?: string; ttlMs?: number };
+  /**
+   * Fresh table statistics after a big bulk insert (an import): after commit, in the background, `ANALYZE` of a table
+   * that got at least `minRows` rows (500), at least `share` (0.2) of its last count, at most once per `throttleMs`
+   * (5 min; across pods with `redis`). Off unless set. See `db/fresh-statistics.ts`.
+   */
+  statistics?: { afterBulkInsert?: FreshStatisticsOptions | null };
   /**
    * The admin side (control plane): who platform admins are and what they may do. Without it no
    * admin token is accepted. The admin table and sign-in are the project's; the framework keeps the

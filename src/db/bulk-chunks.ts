@@ -1,4 +1,6 @@
 import { Model } from 'sequelize';
+import { Model as TypedModel } from 'sequelize-typescript';
+import { noteBulkInsert } from './fresh-statistics.js';
 
 /**
  * `Model.bulkCreate` in batches. One statement per call grows without bound with the rows (a voucher of
@@ -23,10 +25,22 @@ export function chunkedBulkCreate(original: BulkCreate, size: number = BULK_CHUN
 
 let installed = false;
 
-/** Batches every model's `bulkCreate` (once per process; the framework installs it when it binds models). */
+/**
+ * Batches every model's `bulkCreate` (once per process; the framework installs it when it binds models). Both model
+ * bases: sequelize's, and sequelize-typescript's, which copies each of sequelize's static methods when it loads (a
+ * patch of sequelize's alone never reaches a typed model). A model goes through one of them only.
+ */
 export function installBulkCreateChunking(size: number = BULK_CHUNK): void {
   if (installed) return;
   installed = true;
-  const target = Model as unknown as { bulkCreate: BulkCreate };
-  target.bulkCreate = chunkedBulkCreate(target.bulkCreate, size);
+  for (const base of [Model, TypedModel] as unknown as Array<{ bulkCreate: BulkCreate }>) base.bulkCreate = withInsertCount(chunkedBulkCreate(base.bulkCreate, size));
+}
+
+/** Each insert's rows counted on its transaction: a big one has its tables' statistics refreshed after commit (`fresh-statistics.ts`, when on). */
+function withInsertCount(bulkCreate: BulkCreate): BulkCreate {
+  return async function (this: unknown, records, options) {
+    const created = await bulkCreate.call(this, records, options);
+    noteBulkInsert(this as { getTableName(): unknown }, Array.isArray(records) ? records.length : 0, options as { transaction?: never });
+    return created;
+  };
 }

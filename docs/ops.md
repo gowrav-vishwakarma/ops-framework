@@ -666,13 +666,24 @@ step, or `checkJson(Shape, value, { path, stored })` for the result (`value`, `p
 ## Bulk inserts run in batches
 
 `Model.bulkCreate` is batched for every model (`installBulkCreateChunking`, installed when the framework
-binds the tenant models): more than `BULK_CHUNK` (1,000) rows run as several statements of at most that
+binds the tenant models, on sequelize's model and on sequelize-typescript's, which copies sequelize's static methods
+when it loads; until 2026-12-03 only sequelize's was patched, so typed models were never batched): more than `BULK_CHUNK` (1,000) rows run as several statements of at most that
 many, in order, with the same options, and the answer is every row in the order given. One statement per
 call grows without bound (a voucher of thousands of lines, thousands of generated labels): slow, heavy on
 memory, and Postgres refuses more than 65,535 bind parameters in a statement. Pass the write's
 transaction (every ops write does) so the batches commit or roll back together. Raw SQL with a long id
 list passes the ids as one array parameter (`= ANY($1::int[])`, `UNNEST`) or as one JSON parameter
 (`jsonb_to_recordset`), never one parameter per id.
+
+**Fresh statistics after a big bulk insert** (`statistics: { afterBulkInsert: { minRows, share, throttleMs, redis } }`,
+off unless set). Postgres plans from each table's statistics, refreshed by `ANALYZE` (autovacuum: only after about a
+tenth of a table changed). Right after an import into a young table they still say "about one row" and the planner
+picks nested loops: a report over 1,000 stock lines took 177 s, 56 ms once analyzed. With this on, every `bulkCreate`
+counts its rows on its transaction; after that transaction commits, in the background, a table is analyzed when it got
+at least `minRows` rows (500), those rows are at least `share` (0.2) of the table's last count (`pg_class.reltuples`), and
+no pod analyzed it in the last `throttleMs` (5 min; with `redis`, across pods, its keys after `prefix`). It is the tenant's: the table in its
+schema (shared or the company's own) on its shard's connection, throttled per shard and schema. `ANALYZE` blocks no
+read or write. Tests wait for it with `statisticsSettled()`.
 
 ## Many new records at once: `createMany` (imports)
 

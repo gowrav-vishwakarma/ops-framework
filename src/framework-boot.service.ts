@@ -7,6 +7,8 @@ import { PRIMARY } from './tenancy/connection-registry.js';
 import { PlacementResolver } from './tenancy/placement.js';
 import { SchemaSync } from './tenancy/schema-sync.js';
 import { TenantRunner } from './tenancy/tenant-runner.js';
+import { configureFreshStatistics, memoryThrottle, redisThrottle } from './db/fresh-statistics.js';
+import { failFastRedis } from './cluster/redis.js';
 
 /**
  * Boot work in order: tables of the control plane, tables of every routed tenant schema, then the
@@ -29,6 +31,9 @@ export class FrameworkBoot implements OnApplicationBootstrap {
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
+    // Fresh statistics after big bulk inserts, when the project asks (shared throttle in Redis when given).
+    const fresh = this.options.statistics?.afterBulkInsert;
+    configureFreshStatistics(fresh, fresh?.redis ? redisThrottle(failFastRedis(fresh.redis.url, 'analyze'), memoryThrottle(), fresh.prefix ?? '') : memoryThrottle());
     if (this.options.dbSync !== 'alter') return;
     if (this.features.schema !== 'owned') throw new Error("dbSync 'alter' needs features.schema 'owned': this project's schema is owned elsewhere (migrations of another system).");
     if (process.env.NODE_ENV === 'production') throw new Error('dbSync "alter" is for local development only. Production schemas change through migrations.');

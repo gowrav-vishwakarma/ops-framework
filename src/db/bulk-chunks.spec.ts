@@ -43,3 +43,17 @@ describe('bulkCreate in batches', () => {
     expect(seen).toBe(model);
   });
 });
+
+describe('installed on both model bases', () => {
+  it("a sequelize-typescript model's bulkCreate is the framework's (sequelize-typescript copies sequelize's at load, so a patch of sequelize's alone never reached it)", async () => {
+    const { Model } = await import('sequelize');
+    const { Model: TypedModel } = await import('sequelize-typescript');
+    const { installBulkCreateChunking } = await import('./bulk-chunks.js');
+    const before = { plain: Model.bulkCreate, typed: TypedModel.bulkCreate };
+    installBulkCreateChunking();
+    class Item extends TypedModel {}
+    expect(TypedModel.bulkCreate).not.toBe(before.typed);
+    expect(Model.bulkCreate).not.toBe(before.plain);
+    expect(Item.bulkCreate).toBe(TypedModel.bulkCreate);
+  });
+});

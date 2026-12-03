@@ -193,6 +193,14 @@ export interface FrameworkOptions {
      * screen can forget it. `null`: no wall for this caller and model. Not applied to uniqueness checks.
      */
     wall?: (ctx: ReqCtx<AdminUser>, model: ModelStatic<Model>) => WhereOptions | null;
+    /**
+     * The other panels this control plane serves, by name (Ankpal: `partner`), each with its own sign-in: which
+     * verified tokens are its (`matches`, checked before `auth.tokenKind`), its user from them (`panel` is set to the
+     * name), and its own data wall. Its session check and permissions are `features.admin.panels[name]`. A token no
+     * panel matches is the main panel's (`userClaims`, `wall` above). Routes serve a panel only by naming it
+     * (`@AdminRoutes(name)`).
+     */
+    panels?: Record<string, ControlPanelDef>;
     /** Maps verified admin-token claims to the admin. */
     userClaims: (claims: Record<string, unknown>) => AdminUser;
     /** Admin token lifetime. Default `8h`. */
@@ -225,4 +233,11 @@ export interface FrameworkOptions {
     /** How often to publish events a crashed process left behind (ms). 0 turns the sweeper off. Default 15 s. */
     sweepMs?: number;
   };
+}
+
+/** One more control-plane panel (`FrameworkOptions.admin.panels`). */
+export interface ControlPanelDef {
+  matches: (claims: Record<string, unknown>) => boolean;
+  userClaims: (claims: Record<string, unknown>) => AdminUser;
+  wall?: (ctx: ReqCtx<AdminUser>, model: ModelStatic<Model>) => WhereOptions | null;
 }

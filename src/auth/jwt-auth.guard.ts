@@ -4,7 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import type { Request } from 'express';
 import { FRAMEWORK_OPTIONS, type FrameworkOptions } from '../options.js';
 import { PARTITION } from '../tenancy/partition.js';
-import { ADMIN_TOKEN_VALIDATOR, API_KEY_VALIDATOR, type AdminTokenValidator, type ApiKeyValidator } from '../features.js';
+import { ADMIN_TOKEN_VALIDATOR, API_KEY_VALIDATOR, PANEL_PARTS, type AdminTokenValidator, type ApiKeyValidator, type PanelParts } from '../features.js';
 import { AUDIENCES, IS_ADMIN, IS_LOGIN_TOKEN, IS_PUBLIC, type CtxRequest } from './decorators.js';
 import { setActor } from './actor.js';
 import { MAIN_PANEL } from './auth-user.js';
@@ -33,6 +33,7 @@ export class JwtAuthGuard implements CanActivate {
     @Inject(FRAMEWORK_OPTIONS) private readonly options: FrameworkOptions,
     @Optional() @Inject(API_KEY_VALIDATOR) private readonly apiKeys?: ApiKeyValidator,
     @Optional() @Inject(ADMIN_TOKEN_VALIDATOR) private readonly adminTokens?: AdminTokenValidator,
+    @Optional() @Inject(PANEL_PARTS) private readonly panelParts?: PanelParts,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -64,16 +65,19 @@ export class JwtAuthGuard implements CanActivate {
       request.audience = name;
       return true;
     }
-    const kind = (this.options.auth.tokenKind ?? defaultTokenKind)(claims);
+    // Another control-plane panel's token (a partner's): a control token of that panel.
+    const panel = Object.entries(this.options.admin?.panels ?? {}).find(([, def]) => def.matches(claims));
+    const kind = panel ? 'admin' : (this.options.auth.tokenKind ?? defaultTokenKind)(claims);
     if (kind === 'access' && served && !served.includes('company')) throw new UnauthorizedException('This page is not for company users');
     const panels = this.reflector.getAllAndOverride<string[] | undefined>(IS_ADMIN, targets);
     if (panels || kind === 'admin') {
       if (!panels) throw new UnauthorizedException('An admin token cannot open company data');
       if (kind !== 'admin' || !this.options.admin) throw new UnauthorizedException('Admin sign-in required');
-      const admin = this.options.admin.userClaims(claims);
+      const admin = panel ? { ...panel[1].userClaims(claims), panel: panel[0] } : this.options.admin.userClaims(claims);
       // Each control-plane panel (the admin panel, a partner panel) opens only the routes that serve it.
       if (!panels.includes(admin.panel ?? MAIN_PANEL)) throw new UnauthorizedException('This sign-in cannot open this page');
-      const extra = await this.adminTokens?.validate(claims, admin, request);
+      const validator = panel ? this.panelParts?.get(panel[0])?.tokenValidator : this.adminTokens;
+      const extra = await validator?.validate(claims, admin, request);
       request.admin = extra ? { ...admin, ...extra } : admin;
       setActor(request.admin.id, 'admin');
       return true;

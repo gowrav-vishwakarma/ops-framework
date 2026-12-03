@@ -14,15 +14,23 @@ const ctx = (panel?: string) => ({ user: { id: 3, name: 'x', kind: 'admin', ...(
 
 describe("the control plane's wall (FrameworkOptions.admin.wall)", () => {
   it("narrows every read and write of the caller whatever its grant's scope; no wall, no narrowing", () => {
-    const wall = (c: ReqCtx<AdminUser>, model: unknown) => (c.user.panel === 'partner' ? { partnerId: c.user.extra.partnerId, model: (model as { name: string }).name } : null);
-    expect(service(wall).scopeWhere(ctx('partner'))).toEqual({ partnerId: 9, model: 'Lead' });
-    expect(service(wall).scopeWhere(ctx())).toEqual({});
-    expect(service().scopeWhere(ctx('partner'))).toEqual({});
+    const wall = (c: ReqCtx<AdminUser>, model: unknown) => (c.user.id === 3 ? { createdFor: c.user.id, model: (model as { name: string }).name } : null);
+    expect(service(wall).scopeWhere(ctx())).toEqual({ createdFor: 3, model: 'Lead' });
+    expect(service(() => null).scopeWhere(ctx())).toEqual({});
+    expect(service().scopeWhere(ctx())).toEqual({});
   });
 
   it('goes with the grant scope, both applied', () => {
     const svc = service(() => ({ partnerId: 9 }));
     (svc.scopeMap as Map<string, unknown>).set('own', { id: 'own', label: 'own', where: () => ({ createdById: 3 }) });
-    expect(svc.scopeWhere({ ...ctx('partner'), scope: 'own' })).toEqual({ [Op.and]: [{ partnerId: 9 }, { createdById: 3 }] });
+    expect(svc.scopeWhere({ ...ctx(), scope: 'own' })).toEqual({ [Op.and]: [{ partnerId: 9 }, { createdById: 3 }] });
+  });
+
+  it("a panel's sign-in gets its panel's wall, never the main panel's", () => {
+    const svc = service(() => ({ main: true }));
+    (svc.frameworkOptions as { admin: Record<string, unknown> }).admin.panels = { partner: { matches: () => true, userClaims: () => ({}), wall: () => ({ partnerId: 9 }) }, bare: { matches: () => false, userClaims: () => ({}) } };
+    expect(svc.scopeWhere(ctx())).toEqual({ main: true });
+    expect(svc.scopeWhere(ctx('partner'))).toEqual({ partnerId: 9 });
+    expect(svc.scopeWhere(ctx('bare'))).toEqual({});
   });
 });

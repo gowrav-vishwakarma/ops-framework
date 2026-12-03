@@ -49,9 +49,11 @@ export abstract class ControlCrudService<
     return null;
   }
 
-  /** `FrameworkOptions.admin.wall`: what the caller's panel may reach of this model at all. */
+  /** `FrameworkOptions.admin.wall` (or the caller's panel's): what the caller may reach of this model at all. */
   protected wall(ctx: ReqCtx<AdminUser>): WhereOptions | null {
-    return this.frameworkOptions?.admin?.wall?.(ctx, this.model as never) ?? null;
+    const admin = this.frameworkOptions?.admin;
+    const wall = ctx.user.panel ? admin?.panels?.[ctx.user.panel]?.wall : admin?.wall;
+    return wall?.(ctx, this.model as never) ?? null;
   }
 
   protected stamps(ctx: ReqCtx<AdminUser>): Attrs {

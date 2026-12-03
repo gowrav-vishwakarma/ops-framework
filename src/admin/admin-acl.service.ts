@@ -3,7 +3,8 @@ import { PermissionMeta } from '../acl/limits.js';
 import type { EffectivePermissions } from '../acl/acl.service.js';
 import type { AdminUser } from '../auth/auth-user.js';
 import { BUS_TOPICS, ClusterBus } from '../cluster/cluster-bus.js';
-import { ADMIN_ACL_SOURCE, type AdminAclSource } from '../features.js';
+import { ADMIN_ACL_SOURCE, PANEL_PARTS, type AdminAclSource, type PanelParts } from '../features.js';
+import { MAIN_PANEL } from '../auth/auth-user.js';
 
 /** The admin side's own limits and hidden permissions; codes may repeat tenant ones without clashing. */
 @Injectable()
@@ -24,6 +25,7 @@ export class AdminAclService implements OnModuleInit {
   constructor(
     @Inject(ADMIN_ACL_SOURCE) private readonly source: AdminAclSource,
     @Optional() private readonly bus?: ClusterBus,
+    @Optional() @Inject(PANEL_PARTS) private readonly panels?: PanelParts,
   ) {}
 
   onModuleInit(): void {
@@ -31,10 +33,14 @@ export class AdminAclService implements OnModuleInit {
   }
 
   async effective(admin: AdminUser): Promise<EffectivePermissions> {
-    const key = `${admin.id}:${admin.roleId ?? 0}:${admin.aclVersion}`;
+    const panel = admin.panel ?? MAIN_PANEL;
+    // Another panel's people: that panel's source only (none: no permission), never the main panel's.
+    const source = panel === MAIN_PANEL ? this.source : this.panels?.get(panel)?.acl;
+    if (!source) return new Map();
+    const key = `${panel}:${admin.id}:${admin.roleId ?? 0}:${admin.aclVersion}`;
     const hit = this.cache.get(key);
     if (hit && Date.now() - hit.at < TTL_MS) return hit.value;
-    const value = await this.source.load(admin);
+    const value = await source.load(admin);
     if (this.cache.size > 2_000) this.cache.clear();
     this.cache.set(key, { at: Date.now(), value });
     return value;

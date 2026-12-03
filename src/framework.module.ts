@@ -36,6 +36,7 @@ import {
   ACL_SOURCE,
   ADMIN_ACL_SOURCE,
   ADMIN_TOKEN_VALIDATOR,
+  PANEL_PARTS,
   CONTROL_AUDIT_SINK,
   type AdminImpl,
   AUDIT_SINK,
@@ -154,7 +155,18 @@ export function adminProviders(features: ResolvedFeatures): Provider[] {
   const acl = own ? TableAdminAclSource : impl!.acl!;
   const audit = own ? TableControlAuditSink : impl!.audit!;
   const validator = impl?.tokenValidator;
+  const panels = Object.entries(impl?.panels ?? {});
+  const panelClasses: Type<unknown>[] = [...new Set(panels.flatMap(([, parts]) => [parts.acl as Type<unknown> | undefined, parts.tokenValidator as Type<unknown> | undefined].filter((c): c is Type<unknown> => !!c)))];
   return [
+    ...panelClasses,
+    {
+      provide: PANEL_PARTS,
+      useFactory: (...instances: unknown[]) => {
+        const of = (cls: unknown) => (cls ? instances[panelClasses.indexOf(cls as Type<unknown>)] : undefined);
+        return new Map(panels.map(([name, parts]) => [name, { acl: of(parts.acl), tokenValidator: of(parts.tokenValidator) }]));
+      },
+      inject: panelClasses,
+    },
     ...(validator ? [validator, { provide: ADMIN_TOKEN_VALIDATOR, useExisting: validator }] : []),
     acl,
     { provide: ADMIN_ACL_SOURCE, useExisting: acl },

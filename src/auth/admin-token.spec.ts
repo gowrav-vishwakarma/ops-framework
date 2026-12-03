@@ -19,7 +19,9 @@ const options = {
   },
   admin: {
     catalog: [],
-    userClaims: (c: Record<string, unknown>) => ({ id: Number(c.employeeId), name: 'a', kind: 'admin', ...(c.panel ? { panel: c.panel } : {}), roleId: null, aclVersion: 0, extra: {} }) as unknown as AdminUser,
+    userClaims: (c: Record<string, unknown>) => ({ id: Number(c.employeeId), name: 'a', kind: 'admin', roleId: null, aclVersion: 0, extra: {} }) as unknown as AdminUser,
+    // Another panel: its tokens by their own claims.
+    panels: { partner: { matches: (c: Record<string, unknown>) => c.role === 'partner', userClaims: (c: Record<string, unknown>) => ({ id: Number(c.employeeId), name: 'p', kind: 'partner', roleId: null, aclVersion: 0, extra: { partnerId: c.partnerId } }) as unknown as AdminUser } },
   },
 } as unknown as FrameworkOptions;
 
@@ -45,7 +47,8 @@ function ctx(type: typeof CompanyRoutes | typeof AdminSide, token: string) {
   const context = { getHandler: () => type.prototype.list, getClass: () => type, switchToHttp: () => ({ getRequest: () => request }) } as unknown as ExecutionContext;
   return { context, request };
 }
-const guard = (validator?: AdminTokenValidator) => new JwtAuthGuard(new Reflector(), jwt, options, undefined, validator);
+const guard = (validator?: AdminTokenValidator, partnerValidator?: AdminTokenValidator) =>
+  new JwtAuthGuard(new Reflector(), jwt, options, undefined, validator, new Map([['partner', { tokenValidator: partnerValidator }]]));
 
 describe('admin tokens', () => {
   it('only on admin routes; a company token is refused there', async () => {
@@ -67,14 +70,22 @@ describe('admin tokens', () => {
     await expect(guard(validator).canActivate(ctx(AdminSide, revoked).context)).rejects.toThrow('Session revoked');
   });
 
-  it('each control-plane panel opens only the routes naming it; no names is the main admin panel only', async () => {
+  it('each control-plane panel opens only the routes naming it; no names is the main admin panel only; each panel its own session check', async () => {
     const admin = await jwt.signAsync({ employeeId: 5, role: 'admin' });
-    const partner = await jwt.signAsync({ employeeId: 9, role: 'admin', panel: 'partner' });
-    const validate = vi.fn(() => Promise.resolve());
-    const opens = (type: typeof AdminSide, token: string) => guard({ validate }).canActivate(ctx(type, token).context).then(() => true, (error: Error) => error.message);
-    expect([await opens(AdminSide, admin), await opens(PartnerSide, admin), await opens(BothPanels, admin)]).toEqual([true, 'This sign-in cannot open this page', true]);
-    expect([await opens(AdminSide, partner), await opens(PartnerSide, partner), await opens(BothPanels, partner)]).toEqual(['This sign-in cannot open this page', true, true]);
-    // A refused panel never reaches the session check.
-    expect(validate).toHaveBeenCalledTimes(4);
+    const partner = await jwt.signAsync({ employeeId: 9, partnerId: 4, role: 'partner' });
+    const adminCheck = vi.fn(() => Promise.resolve());
+    const partnerCheck = vi.fn(() => Promise.resolve({ extra: { partnerId: 4, checked: true } }));
+    const opens = async (type: typeof AdminSide, token: string) => {
+      const { context, request } = ctx(type, token);
+      return guard({ validate: adminCheck }, { validate: partnerCheck }).canActivate(context).then(() => request.admin as AdminUser, (error: Error) => error.message);
+    };
+    expect([await opens(AdminSide, admin), await opens(PartnerSide, admin), await opens(BothPanels, admin)]).toEqual([expect.objectContaining({ id: 5 }), 'This sign-in cannot open this page', expect.objectContaining({ id: 5 })]);
+    expect([await opens(AdminSide, partner), await opens(PartnerSide, partner), await opens(BothPanels, partner)]).toEqual([
+      'This sign-in cannot open this page',
+      expect.objectContaining({ id: 9, panel: 'partner', extra: { partnerId: 4, checked: true } }),
+      expect.objectContaining({ id: 9, panel: 'partner' }),
+    ]);
+    // A refused panel never reaches a session check; each panel's tokens reach only their own.
+    expect([adminCheck.mock.calls.length, partnerCheck.mock.calls.length]).toEqual([2, 2]);
   });
 });

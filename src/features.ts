@@ -68,7 +68,23 @@ export interface AdminImpl {
   acl?: Type<AdminAclSource>;
   audit?: Type<ControlAuditSink>;
   tokenValidator?: Type<AdminTokenValidator>;
+  /**
+   * The other control-plane panels' own parts, by panel name (`FrameworkOptions.admin.panels`): each panel's session
+   * check and permission source. A panel without `acl` holds no permission; without `tokenValidator`, its tokens are
+   * checked by their signature only. The audit sink is shared (it sees `admin.panel`).
+   */
+  panels?: Record<string, PanelImpl>;
 }
+
+/** One control-plane panel's project parts (a partner panel: its people's session check and their permissions). */
+export interface PanelImpl {
+  acl?: Type<AdminAclSource>;
+  tokenValidator?: Type<AdminTokenValidator>;
+}
+
+/** The panels' parts, instantiated: `Map<panel name, { acl, tokenValidator }>`. */
+export const PANEL_PARTS = Symbol('PANEL_PARTS');
+export type PanelParts = ReadonlyMap<string, { acl?: AdminAclSource; tokenValidator?: AdminTokenValidator }>;
 
 /** Where a tenant lives. */
 export interface TenantRoute {

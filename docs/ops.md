@@ -114,7 +114,8 @@ export const branchActions: EntityAction<Branch>[] = [
 - `run` is optional. `statusActions` gives deactivate and activate a `run` that sets `status`.
 - `statusActions({ noun, bulk: true })` adds a bulk action (`bulk-status`, or the name given) that sets the status of
   many records: `POST /actions/bulk-status` with `{ ids, status }`, `status` limited to the column's own values (no
-  conversion: a boolean column takes `true` / `false`). Each record runs `activate` or `deactivate` exactly as alone
+  conversion: a boolean column takes `true` / `false`), declared as a `select` input of those values (`Active` /
+  `Inactive`; `valueLabel` gives other words, else `statusLabel`) so a UI asks exactly them. Each record runs `activate` or `deactivate` exactly as alone
   (start state, limits, guards, their `ops/` steps), all checked first. `bulkStatusAction({ noun, field, values })`
   without `rowAction` sets the column itself, for an entity whose status is only in its form; its checks and side
   effects go in `ops/<name>/` (re-export the save / update steps it shares: `export { default } from '../save/570-....js'`).
@@ -212,7 +213,7 @@ Declared in `<module>.actions.ts`. Each action is a permission: `branch.deactiva
   needs the bulk action's permission.
 - **`collection`** — `POST /actions/:name`, no record. Use `collectionStep`, and `runCollection` or `collectionExecute`. Set `c.result` for the response.
 
-`ops/<name>/dto.ts` (see *The payload*), or `input: SomeDto` in the actions file, validates the body with class-validator before the steps. An input that fails (or a required `inputs` field left empty) is refused with 400 field errors (malformed against the contract) before the check steps run, so steps may rely on `c.dto` having its fields and types (as a create's DTO, validated before any step). `inputs` is the separate list the UI uses to draw the dialog.
+`ops/<name>/dto.ts` (see *The payload*), or `input: SomeDto` in the actions file, validates the body with class-validator before the steps. An input that fails (or a required `inputs` field left empty) is refused with 400 field errors (malformed against the contract) before the check steps run, so steps may rely on `c.dto` having its fields and types (as a create's DTO, validated before any step). `inputs` is the separate list the UI uses to draw the dialog: `{ id, label, kind, required }`, `kind` one of `text`, `textarea`, `date` or `select`; a `select` lists its `options` (`{ value, label }`, the value posted as it is, a boolean staying a boolean) and a value outside them is refused with the other input problems (`actionInputProblems`).
 
 The row menu shows `row` actions only.
 

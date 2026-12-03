@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { payloadProblems } from '../payload/check-payload.js';
-import { bulkStatusAction, statusActions, statusInput } from './status-actions.js';
+import { bulkStatusAction, statusActions, statusInput, statusLabel } from './status-actions.js';
 
 const check = (values: readonly (string | boolean)[], payload: unknown) => payloadProblems(statusInput(values), payload, { endpoint: 'test', mode: 'error' }).errors;
 
@@ -27,6 +27,14 @@ describe('status actions', () => {
     // One input class per entity: the contract names its schema after it.
     expect(bulk.input!.name).toBe('AccountsStatusInput');
     expect(bulkStatusAction({ noun: 'brand divisions', values: ['active'] }).input!.name).toBe('BrandDivisionsStatusInput');
+  });
+
+  it('a bulk status action declares its status as a select of the values, in their words', () => {
+    const [, , bulk] = statusActions({ noun: 'branch', active: 'on', inactive: 'off', bulk: true });
+    expect(bulk!.inputs).toEqual([{ id: 'status', label: 'Status', kind: 'select', required: true, options: [{ value: 'on', label: 'Active' }, { value: 'off', label: 'Inactive' }] }]);
+    expect(bulkStatusAction({ noun: 'items', values: [true, false] }).inputs![0]!.options).toEqual([{ value: true, label: 'Active' }, { value: false, label: 'Inactive' }]);
+    expect(bulkStatusAction({ noun: 'items', values: ['inActive'], valueLabel: () => 'Off' }).inputs![0]!.options).toEqual([{ value: 'inActive', label: 'Off' }]);
+    expect(['active', 'inActive', 'on_hold', 'suspended-now'].map(statusLabel)).toEqual(['Active', 'In active', 'On hold', 'Suspended now']);
   });
 
   it("the input takes the entity's own values only, with no conversion", () => {

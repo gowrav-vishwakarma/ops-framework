@@ -86,6 +86,7 @@ export * from './db/tenant.model.js';
 // Operations (CRUD, steps, actions, lists)
 export * from './crud/crud-controller.js';
 export * from './crud/entity-action.js';
+export * from './crud/action-inputs.js';
 export * from './crud/flow.js';
 export * from './crud/issues.js';
 export * from './crud/json-columns.js';

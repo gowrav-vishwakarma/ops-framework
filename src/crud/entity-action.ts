@@ -6,11 +6,19 @@ import type { Attrs, CollectionContext, OpContext } from './op-context.js';
 import type { SlotName } from '../request/request-work.js';
 
 /** An extra input an action asks for, such as a reason. The UI renders it in the action dialog. */
+/** A choice of a `select` input: the value posted as it is (a boolean stays a boolean) and the words shown. */
+export interface ActionInputOption {
+  value: string | number | boolean;
+  label: string;
+}
+
 export interface ActionInput {
   id: string;
   label: string;
-  kind?: 'text' | 'textarea' | 'date';
+  kind?: 'text' | 'textarea' | 'date' | 'select';
   required?: boolean;
+  /** `select`: the choices; a value given outside them is refused with the other input problems (400). */
+  options?: readonly ActionInputOption[];
 }
 
 /**

@@ -35,6 +35,7 @@ import type { Attrs, CollectionContext, ListContext, OpBase, OpContext, Phase } 
 
 import { loadOps, OpsRegistry, sourceOf, type LoadedExecute, type LoadedStep } from './ops-loader.js';
 import { permissionCode } from '../acl/permission-code.js';
+import { actionInputProblems } from './action-inputs.js';
 import type { JsonColumns } from './json-columns.js';
 import { limitsFor, runBuiltInChecks, startStateReason, type BuiltInChecks } from './row-checks.js';
 import { guardsFor, RowGuardRegistry, type RowGuard } from './row-guard.js';
@@ -876,10 +877,7 @@ export abstract class CrudService<
     // malformed, refused with 400 before any step (business refusals come from the check steps, 422).
     const errors: Record<string, string[]> = {};
     const add = (field: string, message: string) => (errors[field] ??= []).push(message);
-    for (const field of action.inputs ?? []) {
-      const given = input[field.id];
-      if (field.required && (given === undefined || given === null || String(given).trim() === '')) add(field.id, `${field.label} is required`);
-    }
+    for (const [field, messages] of Object.entries(actionInputProblems(action.inputs ?? [], input))) for (const message of messages) add(field, message);
     let dto: unknown = input;
     const loaded = this.ops.dto(action.name)?.dto;
     const strict = this.frameworkOptions?.payloads?.strict ?? 'error';

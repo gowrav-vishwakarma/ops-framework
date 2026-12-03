@@ -62,6 +62,7 @@ export function statusActions<M extends Model, U extends Actor = AuthUser>(optio
       field,
       values: [active, inactive],
       rowAction: (value) => (value === active ? 'activate' : 'deactivate'),
+      valueLabel: (value) => (value === active ? 'Active' : 'Inactive'),
     }),
   ];
 }
@@ -82,12 +83,22 @@ interface BulkStatusOptions {
    * entity whose status is only in its form; its `ops/<name>/` steps do the rest.
    */
   rowAction?: (value: StatusValue) => string;
+  /** The words of a value in the status choice; default `statusLabel` (`true` Active, `'inActive'` In active). */
+  valueLabel?: (value: StatusValue) => string;
+}
+
+/** A status value's words: a boolean is Active / Inactive, a name its words (`inActive`, `in_active`: In active). */
+export function statusLabel(value: StatusValue): string {
+  if (typeof value === 'boolean') return value ? 'Active' : 'Inactive';
+  const words = String(value).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').trim().toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 /**
  * A `bulk` action that sets the status of the chosen records: `POST /actions/<name>` with `{ ids, status }`. `status`
- * takes the entity's own values only (a boolean column takes `true` / `false`). Records are all checked first, blockers
- * come back per record, then every record changes, each audited, in one transaction.
+ * takes the entity's own values only (a boolean column takes `true` / `false`), declared as a `select` input so a UI
+ * asks exactly those. Records are all checked first, blockers come back per record, then every record changes, each
+ * audited, in one transaction.
  */
 export function bulkStatusAction<M extends Model, U extends Actor = AuthUser>(options: BulkStatusOptions): EntityAction<M, U> {
   const field = options.field ?? 'status';
@@ -98,6 +109,7 @@ export function bulkStatusAction<M extends Model, U extends Actor = AuthUser>(op
     kind: 'bulk',
     confirm: `Update the status of the selected ${options.noun}?`,
     input: statusInput(options.values, `${options.noun.replace(/(^|\W+)(\w)/g, (_, __, c: string) => c.toUpperCase())}StatusInput`),
+    inputs: [{ id: 'status', label: 'Status', kind: 'select', required: true, options: options.values.map((value) => ({ value, label: (options.valueLabel ?? statusLabel)(value) })) }],
     ...(rowAction
       ? { each: (input: object) => rowAction((input as { status: StatusValue }).status) }
       : { run: async (c) => setStatus<M, U>(field, (c.dto as { status: StatusValue }).status)!(c) }),

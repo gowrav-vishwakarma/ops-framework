@@ -674,6 +674,43 @@ transaction (every ops write does) so the batches commit or roll back together. 
 list passes the ids as one array parameter (`= ANY($1::int[])`, `UNNEST`) or as one JSON parameter
 (`jsonb_to_recordset`), never one parameter per id.
 
+## Many new records at once: `createMany` (imports)
+
+`service.createMany(ctx, bodies, { validateOnly, confirmed }, t?)` saves many new records as one operation: the same
+checks and steps as `create`, run once for all the rows where a step can, one insert for all. It answers one outcome
+per body, in order: `{ index, ok, id }` or `{ index, ok: false, errors, message, blockers?, warnings? }`.
+
+1. Each body's contract (`dto.ts`), in memory: a bad body is that row's refusal (`errors`).
+2. Built-in checks per row; the references of every row in **one statement** (`checkRefsMany`).
+3. Check steps: a step with a batch form runs **once for every row** it applies to (`when` is each row's); any other
+   runs row by row. A row with issues is refused on its own; the others go on. Warnings refuse the row unless `confirmed`.
+4. `validateOnly` stops here: nothing written, and the answer is what the save would do.
+5. Before steps (batch form or per row), **one insert** for all the rows (`bulkCreate`, batched at 1,000; a
+   `500-execute` create runs per row), after steps, `afterSaveMany` / `afterWriteMany` (default: per row) and the audit
+   rows in one write (`AuditSink.recordMany`, else one `record` each).
+6. Only the checks refuse a row. A refusal from a before / after step or a database error fails the whole call
+   (rolled back): put a rule a row can fail in a check step.
+
+**Writing a step once for both.** The batch form takes every row's `c`; read once for all of them, then put each
+row's issues on its own `c`. A single save runs the same code as a batch of one, so a rule is written once:
+
+```ts
+// ops/save/010-check-codes-free.ts
+export default checkFlow<Item>({
+  steps: [Flow.doMany('codes free, in the file and in the company', async (cs) => {
+    const taken = await codesTaken(cs[0]!.t, cs.map((c) => c.dto.code));    // one query for all
+    const seen = new Set<string>();
+    for (const c of cs) {
+      if (taken.has(c.dto.code) || seen.has(c.dto.code)) c.issues.field('code', 'Code is taken');
+      seen.add(c.dto.code);                                                  // the same code twice in one batch
+    }
+  })],
+});
+```
+
+A code step can declare `checkMany(cs)` / `beforeMany(cs)` / `afterMany(cs)` beside its single method; a flow step kind
+`runMany(runs, args)` beside `run` (`Flow.doMany` is one). Without them a batch runs the step per row: correct, slower.
+
 ## Row guards (project rules on every write)
 
 A period lock, a closed financial year or a frozen document is a project rule; the framework runs it. A service lists them, the framework runs them before the check steps of every create, update, delete and action, in `_actions` hints, and on writes to that model from flow steps:

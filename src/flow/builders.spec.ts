@@ -14,7 +14,7 @@ interface Charge {
 const compiles = (_build: () => unknown) => undefined;
 
 /** One sample per built-in kind: its builder must give exactly `{ kind, ...args }`. */
-const SAMPLES: Record<Exclude<keyof typeof Flow, 'do'>, Record<string, unknown> | undefined> = {
+const SAMPLES: Record<Exclude<keyof typeof Flow, 'do' | 'doMany'>, Record<string, unknown> | undefined> = {
   block: { message: 'm', code: 'c', field: 'f' },
   warn: { message: 'm' },
   require: { fields: ['a'] },
@@ -51,7 +51,7 @@ describe('builders', () => {
   });
 
   it('there is one builder per registered built-in kind, and the samples cover them all', () => {
-    expect(Object.keys(Flow).sort()).toEqual([...Object.keys(SAMPLES), 'do'].sort());
+    expect(Object.keys(Flow).sort()).toEqual([...Object.keys(SAMPLES), 'do', 'doMany'].sort());
     for (const name of Object.keys(Flow)) expect(stepKind(name)?.name).toBe(name);
     expect(stepKindNames()).toEqual(expect.arrayContaining(Object.keys(Flow)));
   });

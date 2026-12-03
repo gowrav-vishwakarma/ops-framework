@@ -38,6 +38,7 @@ import { permissionCode } from '../acl/permission-code.js';
 import { actionInputProblems } from './action-inputs.js';
 import type { JsonColumns } from './json-columns.js';
 import { limitsFor, runBuiltInChecks, startStateReason, type BuiltInChecks } from './row-checks.js';
+import { checkRefsMany } from './ref-checks.js';
 import { guardsFor, RowGuardRegistry, type RowGuard } from './row-guard.js';
 import { runAsOperation, type OperationAccess } from './write-guard.js';
 import { currentWork, type SlotName } from '../request/request-work.js';
@@ -209,6 +210,16 @@ export abstract class CrudService<
    * | `action:<name>`. Default: nothing.
    */
   protected async afterWrite(_c: OpContext<M, Attrs, unknown, U>, _event: string): Promise<void> {}
+
+  /** `afterWrite` for the rows of a batch save (`createMany`): default row by row; a project may write them at once. */
+  protected async afterWriteMany(cs: OpContext<M, Attrs, unknown, U>[], event: string): Promise<void> {
+    for (const c of cs) await this.afterWrite(c, event);
+  }
+
+  /** `afterSave` for the rows of a batch save (`createMany`): default row by row. */
+  protected async afterSaveMany(cs: OpContext<M, Attrs, unknown, U>[]): Promise<void> {
+    for (const c of cs) await this.afterSave(c);
+  }
 
   /**
    * After every create and update's steps, in its transaction, whether or not a column changed (a
@@ -574,6 +585,67 @@ export abstract class CrudService<
     return result !== undefined ? result : this.get(ctx, id, outer);
   }
 
+  /**
+   * Many new records as one operation (an import): each body checked as `create` checks it, the built-in and check
+   * steps once for all the rows where they can (`checkMany`; a flow's kinds with `runMany`; the references in one
+   * statement), then one insert for all and the before / after steps the same way. A row refused by its checks is
+   * answered on its own (its `errors`, `message`) and the others go on; anything later (a refusal from a before or after
+   * step, a database error) fails the whole call, rolled back. `validateOnly`: the checks only, nothing written.
+   * Warnings are each row's refusal unless `confirmed`. A `500-execute` create runs per row.
+   */
+  async createMany(ctx: ReqCtx<U>, dtos: readonly TCreate[], options: CreateManyOptions = {}, outer?: Transaction): Promise<CreateManyOutcome[]> {
+    const outcomes: CreateManyOutcome[] = dtos.map((_, index) => ({ index, ok: true, errors: {} }));
+    const checked: Array<{ index: number; dto: TCreate }> = [];
+    dtos.forEach((dto, index) => {
+      try {
+        checked.push({ index, dto: this.checkedPayload('create', dto) });
+      } catch (error) {
+        outcomes[index] = refusedOutcome(index, error);
+      }
+    });
+    if (!checked.length) return outcomes;
+    await this.inTx(outer, async (t) => {
+      const cs: Array<OpContext<M, Attrs, TCreate, U> & { index: number }> = [];
+      for (const { index, dto } of checked) {
+        const values = await this.toCreate(ctx, dto, t);
+        const row = this.model.build({ ...values, ...this.stamps(ctx) } as never);
+        cs.push(Object.assign(this.rowContext('create', ctx, t, row, null, dto), { index }));
+      }
+      const builtIn = this.writeChecks('create', 'Create');
+      await runAsOperation(this.operationAccess(cs[0]!, builtIn), async () => {
+        for (const c of cs) await runBuiltInChecks(c as unknown as OpContext<M, Attrs, unknown, U>, { ...builtIn, refs: false });
+        await checkRefsMany(cs);
+        await this.runPhaseMany(cs, 'check');
+        const passed = cs.filter((c) => {
+          if (c.issues.failed) outcomes[c.index] = issuesOutcome(c.index, c.issues);
+          else if (!options.confirmed && c.issues.warnings.length) outcomes[c.index] = { index: c.index, ok: false, errors: {}, message: c.issues.warnings[0]!.message, warnings: c.issues.warnings.map((w) => w.message) };
+          else return true;
+          return false;
+        });
+        if (options.validateOnly || !passed.length) return;
+        await this.runPhaseMany(passed, 'before');
+        if (this.ops.execute('create')) {
+          for (const c of passed) await this.runMain(c as never, async () => c.row.save({ transaction: t }));
+        } else {
+          for (const c of passed) c.signal.throwIfAborted();
+          const created = await this.model.bulkCreate(passed.map((c) => c.row.get({ plain: true }) as never), { transaction: t, returning: true });
+          created.forEach((row, i) => {
+            const c = passed[i]!;
+            c.row.set('id' as never, row.get('id') as never, { raw: true });
+            c.row.isNewRecord = false;
+            c.row.changed(false as never);
+          });
+        }
+        await this.runPhaseMany(passed, 'after');
+        await this.afterSaveMany(passed as never);
+        await this.afterWriteMany(passed as never, 'create');
+        await this.recordMany(t, ctx, passed.map((c) => ({ entityId: c.row.get('id') as number, event: 'create', data: this.snapshot(c.row.get({ plain: true }) as Attrs) })));
+        for (const c of passed) outcomes[c.index] = { index: c.index, ok: true, errors: {}, id: c.row.get('id') as number };
+      });
+    });
+    return outcomes;
+  }
+
   async update(ctx: ReqCtx<U>, id: number, dto: TUpdate, outer?: Transaction, confirmed = false): Promise<unknown> {
     dto = this.checkedPayload('update', dto);
     let result: unknown;
@@ -905,18 +977,7 @@ export abstract class CrudService<
     main: () => Promise<unknown>,
     options: { failMessage?: string; builtIn?: BuiltInChecks<M> } = {},
   ): Promise<void> {
-    // Every write while the steps run (the main change, flows, code, services they call) passes the
-    // row guards of the model written and stays inside the caller's scope (see write-guard.ts).
-    const applied = options.builtIn?.guards ?? this.guards;
-    const access: OperationAccess = {
-      ctx: c.ctx as ReqCtx<Actor>,
-      can: async (code) => (await c.can(code)) !== null,
-      model: this.model.name,
-      scopeEnv: { partyFields: this.partyFields },
-      scope: this.scopeMap.get(c.ctx.scope) as ScopeDef | undefined,
-      skipGuards: this.guards.filter((guard) => !applied.includes(guard)).map((guard) => guard.id),
-    };
-    await runAsOperation(access, async () => {
+    await runAsOperation(this.operationAccess(c, options.builtIn), async () => {
       if (options.builtIn) await runBuiltInChecks(c as unknown as OpContext<M, Attrs, unknown, U>, options.builtIn);
       await this.runPhase(c, 'check');
       c.issues.throwIfFailed(options.failMessage);
@@ -925,6 +986,45 @@ export abstract class CrudService<
       await this.runMain(c, main);
       await this.runPhase(c, 'after');
     });
+  }
+
+  /**
+   * Every write while the steps run (the main change, flows, code, services they call) passes the row guards of the
+   * model written and stays inside the caller's scope (see write-guard.ts).
+   */
+  private operationAccess(c: OpBase<Attrs, U>, builtIn?: BuiltInChecks<M>): OperationAccess {
+    const applied = builtIn?.guards ?? this.guards;
+    return {
+      ctx: c.ctx as ReqCtx<Actor>,
+      can: async (code) => (await c.can(code)) !== null,
+      model: this.model.name,
+      scopeEnv: { partyFields: this.partyFields },
+      scope: this.scopeMap.get(c.ctx.scope) as ScopeDef | undefined,
+      skipGuards: this.guards.filter((guard) => !applied.includes(guard)).map((guard) => guard.id),
+    };
+  }
+
+  /**
+   * A phase's steps for the rows of a batch save, in file order: a step with a batch form (`checkMany`…) once for every
+   * row it applies to, any other row by row.
+   */
+  private async runPhaseMany(cs: OpBase<Attrs, U>[], phase: Phase): Promise<void> {
+    const op = cs[0]?.op;
+    if (!op) return;
+    for (const loaded of this.ops.steps(op)) {
+      if (loaded.phase !== phase) continue;
+      const active = loaded.impl.when ? cs.filter((c) => loaded.impl.when!(c as never)) : cs;
+      if (!active.length) continue;
+      for (const c of active) c.signal.throwIfAborted();
+      const many = (loaded.impl as unknown as Partial<Record<`${Phase}Many`, (all: never[]) => Promise<void>>>)[`${phase}Many`];
+      if (many) await this.annotate(loaded, () => many.call(loaded.impl, active as never[]), op);
+      else for (const c of active) await this.runStep(loaded, c);
+    }
+  }
+
+  /** Audit rows of many records (a batch save): one write when the project's sink can (`recordMany`). */
+  protected async recordMany(t: Transaction, ctx: ReqCtx<U>, entries: Array<{ entityId: number; event: string; data: Attrs | null }>): Promise<void> {
+    for (const entry of entries) await this.record(t, ctx, entry.entityId, entry.event, entry.data);
   }
 
   /** The built-in main change, or the operation's `500-execute.ts` with that change as `original`. */
@@ -1016,3 +1116,36 @@ export abstract class CrudService<
 const SECRET = /password|token|secret/i;
 const TRACE = process.env.OPS_TRACE === '1';
 const META = new Set(['id', 'companyId', 'createdById', 'updatedById', 'createdAt', 'updatedAt', 'deletedAt', 'confirm']);
+
+/** A batch save's options (`createMany`). */
+export interface CreateManyOptions {
+  /** The checks only: nothing is written, each row answered as the save would. */
+  validateOnly?: boolean;
+  /** Warnings accepted (as `confirm: true` on one save); else a row with warnings is refused with them. */
+  confirmed?: boolean;
+}
+
+/** One row of a batch save: written (`id`), or refused with its field errors and message. */
+export interface CreateManyOutcome {
+  /** The row's place in the batch. */
+  index: number;
+  ok: boolean;
+  id?: number;
+  errors: Record<string, string[]>;
+  message?: string;
+  blockers?: string[];
+  warnings?: string[];
+}
+
+/** A row's refusal from its checks. */
+function issuesOutcome(index: number, issues: Issues): CreateManyOutcome {
+  const blockers = issues.blockers.map((b) => b.message);
+  return { index, ok: false, errors: { ...issues.fields }, message: blockers[0] ?? Object.values(issues.fields)[0]?.[0] ?? 'Refused', ...(blockers.length ? { blockers } : {}) };
+}
+
+/** A body refused before any step (its contract): its field errors; anything else is not a row's and is thrown. */
+function refusedOutcome(index: number, error: unknown): CreateManyOutcome {
+  const body = error instanceof HttpException ? (error.getResponse() as { message?: unknown; errors?: Record<string, string[]> }) : null;
+  if (!body || typeof body !== 'object' || !body.errors) throw error;
+  return { index, ok: false, errors: body.errors, message: typeof body.message === 'string' ? body.message : 'Refused' };
+}

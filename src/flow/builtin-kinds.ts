@@ -17,6 +17,10 @@ export type FlowCode<M = any> = (
   named: Record<string, any>,
 ) => unknown;
 
+/** Code over a batch of rows (`Flow.doMany`): every row's operation, in order. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type FlowCodeMany<M = any> = (cs: FlowCodeContext<M>[]) => unknown;
+
 /** Expression-or-value maps: `{ name: 'data.name', isActive: true }`. */
 export type Values = Record<string, unknown>;
 
@@ -158,6 +162,11 @@ declare module './kinds.js' {
      * the values earlier steps named. What it returns is named `as` for the steps after it.
      */
     do: { run: FlowCode<M>; as?: string };
+    /**
+     * Code over a batch of rows at once (`Flow.doMany`): `cs` is every row's operation; read once for all of them, put
+     * each row's issues on its own `c`. A single save runs it with one row, so the rule is written once.
+     */
+    doMany: { run: FlowCodeMany<M> };
     /** Ends this flow file here (the next step files still run). */
     stop: Record<never, never>;
     /** A method of this flow file (code), with evaluated arguments; its result named `as`. */
@@ -230,6 +239,19 @@ const doKind = defineStepKind({
     if (a.as) run.vars.set(a.as, result);
   },
   describe: (a) => `code${a.as ? ` (as ${a.as})` : ''}`,
+});
+
+/** Code over a batch of rows (`Flow.doMany`); one row is a batch of one. */
+const doManyKind = defineStepKind({
+  name: 'doMany',
+  validate: (a) => (typeof a.run === 'function' ? null : 'doMany needs a function'),
+  run: async (run, a) => {
+    await a.run([run.c as never]);
+  },
+  runMany: async (runs, a) => {
+    await a.run(runs.map((run) => run.c as never));
+  },
+  describe: () => 'code (rows at once)',
 });
 
 /**
@@ -749,6 +771,12 @@ export const Flow = {
     run: FlowCode<M>,
     options: { as?: string; when?: string; unless?: string } = {},
   ) => doKind<M>({ describe, run, ...options }),
+
+  /**
+   * Code over every row of a batch at once: `Flow.doMany('names and SKUs free', (cs) => {...})` reads once for all of
+   * `cs` and puts each row's issues on its own `c`. A single save runs it with `[c]`: the rule is written once.
+   */
+  doMany: <M = any>(describe: string, run: FlowCodeMany<M>, options: { when?: string; unless?: string } = {}) => doManyKind<M>({ describe, run, ...options }),
 
   stop: defineStepKind({
     name: 'stop',

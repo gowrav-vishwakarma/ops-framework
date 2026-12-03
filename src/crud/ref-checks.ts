@@ -23,11 +23,26 @@ const partitioned = (model: ModelStatic<Model>) => PARTITION.field in model.getA
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function checkRefs(c: OpContext<any, Attrs, any, any>): Promise<void> {
+  await checkRefsMany([c]);
+}
+
+interface Probe {
+  field: string;
+  label: string;
+  target: ModelStatic<Model>;
+  key: string;
+  value: unknown;
+  company: unknown;
+}
+
+/** The references a row's write sets (create) or changes (update) to a company's table. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function probesOf(c: OpContext<any, Attrs, any, any>): Probe[] {
   const row = c.row as Model;
   const model = row.constructor as ModelStatic<Model>;
   const company = (row.get(PARTITION.field) as number | undefined) ?? currentTenant()?.ref.companyId;
-  if (!company) return;
-  const probes: Array<{ field: string; label: string; target: ModelStatic<Model>; where: WhereOptions }> = [];
+  if (!company) return [];
+  const probes: Probe[] = [];
   for (const assoc of Object.values(model.associations ?? {}) as unknown as BelongsTo[]) {
     if (assoc.associationType !== 'BelongsTo' || !partitioned(assoc.target)) continue;
     const field = assoc.foreignKey;
@@ -35,18 +50,40 @@ export async function checkRefs(c: OpContext<any, Attrs, any, any>): Promise<voi
     if (value === null || value === undefined || value === '' || value === 0 || value === '0') continue;
     if (c.op !== 'create' && !row.changed(field as never)) continue;
     if (probes.some((p) => p.field === field)) continue;
-    const key = assoc.targetKey ?? 'id';
-    probes.push({ field, label: assoc.as.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase(), target: assoc.target, where: { [Op.and]: [{ [key]: value }, { [PARTITION.field]: company }] } });
+    probes.push({ field, label: assoc.as.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase(), target: assoc.target, key: assoc.targetKey ?? 'id', value, company });
   }
-  if (!probes.length) return;
-  const sequelize = sequelizeOf(c.t);
+  return probes;
+}
+
+/**
+ * The references of many writes (a batch save, or one write): one statement for all of them, each table read once for
+ * every value the rows name; a miss is a field error on that row's key.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function checkRefsMany(cs: readonly OpContext<any, Attrs, any, any>[]): Promise<void> {
+  const rows = cs.map((c) => ({ c, probes: probesOf(c) })).filter((row) => row.probes.length);
+  if (!rows.length) return;
+  // One part per table, key and company: every value the rows name.
+  const groups = new Map<string, { target: ModelStatic<Model>; key: string; company: unknown; values: Set<unknown> }>();
+  const groupOf = (p: Probe) => `${p.target.name}|${p.key}|${String(p.company)}`;
+  for (const { probes } of rows) {
+    for (const p of probes) {
+      const id = groupOf(p);
+      if (!groups.has(id)) groups.set(id, { target: p.target, key: p.key, company: p.company, values: new Set() });
+      groups.get(id)!.values.add(p.value);
+    }
+  }
+  const sequelize = sequelizeOf(rows[0]!.c.t);
   const generator = (sequelize.getQueryInterface() as unknown as { queryGenerator: { selectQuery(table: unknown, options: object, model: unknown): string } }).queryGenerator;
-  const parts = probes.map((probe, i) => {
-    const options = Utils.mapOptionFieldNames({ attributes: [[literal('1'), 'x']], where: probe.where, limit: 1 } as never, probe.target as never);
-    return `SELECT ${i} AS hit WHERE EXISTS (${generator.selectQuery(probe.target.getTableName(), options, probe.target).replace(/;\s*$/, '')})`;
+  const ids = [...groups.keys()];
+  const parts = ids.map((id, i) => {
+    const g = groups.get(id)!;
+    const where = { [Op.and]: [{ [g.key]: { [Op.in]: [...g.values] } }, { [PARTITION.field]: g.company }] };
+    const options = Utils.mapOptionFieldNames({ attributes: [[literal(String(i)), 'g'], [literal(`${sequelize.getQueryInterface().quoteIdentifier(g.target.getAttributes()[g.key]?.field ?? g.key)}::text`), 'v']], where } as never, g.target as never);
+    return `(${generator.selectQuery(g.target.getTableName(), options, g.target).replace(/;\s*$/, '')})`;
   });
-  const hits = new Set((await sequelize.query<{ hit: number }>(parts.join(' UNION ALL '), { type: QueryTypes.SELECT, transaction: c.t })).map((r) => Number(r.hit)));
-  probes.forEach((probe, i) => {
-    if (!hits.has(i)) c.issues.field(probe.field, `The selected ${probe.label} was not found.`);
-  });
+  const found = new Set((await sequelize.query<{ g: number; v: string }>(parts.join(' UNION ALL '), { type: QueryTypes.SELECT, transaction: rows[0]!.c.t })).map((r) => `${ids[Number(r.g)]}#${r.v}`));
+  for (const { c, probes } of rows) {
+    for (const p of probes) if (!found.has(`${groupOf(p)}#${String(p.value)}`)) c.issues.field(p.field, `The selected ${p.label} was not found.`);
+  }
 }

@@ -4,7 +4,7 @@ import './builtin-kinds.js';
 import { expressionNames } from '../expr/parse.js';
 import { declaredNames, stepKind, type FlowStep, type FlowStepIn, type StepTarget } from './kinds.js';
 export { declaredNames } from './kinds.js';
-import { FlowRun, type FlowContext, type FlowMethod } from './run.js';
+import { FlowRun, runStepsMany, type FlowContext, type FlowMethod } from './run.js';
 
 export interface FlowDefinition<M = any> {
   /** The program, in order. The phase is the file's (`NNN-<phase>-<name>.ts`). */
@@ -29,7 +29,7 @@ export interface FlowPlace {
 export interface FlowFile {
   readonly isFlow: true;
   readonly definition: FlowDefinition;
-  bindPhase(phase: Phase, place: FlowPlace): { describe: string } & Partial<Record<Phase, (c: never) => Promise<void>>>;
+  bindPhase(phase: Phase, place: FlowPlace): { describe: string } & Partial<Record<Phase, (c: never) => Promise<void>>> & Partial<Record<`${Phase}Many`, (cs: never[]) => Promise<void>>>;
 }
 
 const targetOf = (op: string): Exclude<StepTarget, 'any'> => (op === 'list' || op.startsWith('list-') ? 'list' : 'row');
@@ -112,7 +112,11 @@ export function flow<M = unknown>(definition: FlowDefinition<M>): FlowFile {
       const run = async (c: FlowContext) => {
         await new FlowRun(c, phase, place.file, methods, declared).steps(steps as FlowStep[]);
       };
-      return { describe: definition.describe ?? lines.join('; '), [phase]: run };
+      // A batch save (`createMany`): every step once for all the rows when its kind can (`runMany`), else row by row.
+      const runMany = async (cs: FlowContext[]) => {
+        await runStepsMany(cs.map((c) => new FlowRun(c, phase, place.file, methods, declared)), steps as FlowStep[]);
+      };
+      return { describe: definition.describe ?? lines.join('; '), [phase]: run, [`${phase}Many`]: runMany };
     },
   };
 }

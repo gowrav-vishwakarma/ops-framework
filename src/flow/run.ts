@@ -181,17 +181,54 @@ export class FlowRun {
   /** Runs a list of steps in order; `'stop'` ends the whole flow. */
   async steps(list: readonly FlowStep[]): Promise<void | 'stop'> {
     for (const step of list) {
-      const { kind: name, when, unless } = step as { kind: string; when?: string; unless?: string };
-      if (!this.cond(when) || (unless !== undefined && this.cond(unless))) continue;
-      const kind = stepKind(name)!;
-      try {
-        if ((await kind.run(this, step as never)) === 'stop') return 'stop';
-      } catch (error) {
-        if (error instanceof Error && !(error as { status?: number }).status && !(error as { getStatus?: unknown }).getStatus) {
-          error.message = `[flow ${this.file} ${name}] ${error.message}`;
-        }
-        throw error;
-      }
+      if (!this.applies(step)) continue;
+      if ((await this.one(step)) === 'stop') return 'stop';
     }
+  }
+
+  /** Whether a step's `when` / `unless` let it run on this row. */
+  applies(step: FlowStep): boolean {
+    const { when, unless } = step as { when?: string; unless?: string };
+    return this.cond(when) && !(unless !== undefined && this.cond(unless));
+  }
+
+  /** One step on this row; an unexpected error names the flow file and the step. */
+  async one(step: FlowStep): Promise<void | 'stop'> {
+    const name = (step as { kind: string }).kind;
+    return named(this.file, name, () => stepKind(name)!.run(this, step as never));
+  }
+}
+
+/** Runs `work`, naming the flow file and step in an unexpected error (a refusal keeps its own words). */
+async function named<T>(file: string, name: string, work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (error instanceof Error && !(error as { status?: number }).status && !(error as { getStatus?: unknown }).getStatus) {
+      error.message = `[flow ${file} ${name}] ${error.message}`;
+    }
+    throw error;
+  }
+}
+
+/**
+ * A flow's steps over many rows at once (a batch save): each step runs for every row it applies to before the next
+ * step, once for all of them when its kind has `runMany` (one read), else row by row. A row whose flow stopped
+ * (`'stop'`) takes no later step. Rows are independent, so this is what running the flow row by row does.
+ */
+export async function runStepsMany(runs: readonly FlowRun[], list: readonly FlowStep[]): Promise<void> {
+  let live = [...runs];
+  for (const step of list) {
+    const active = live.filter((run) => run.applies(step));
+    if (!active.length) continue;
+    const name = (step as { kind: string }).kind;
+    const kind = stepKind(name)!;
+    if (kind.runMany) {
+      await named(active[0]!.file, name, () => kind.runMany!(active, step as never));
+      continue;
+    }
+    const stopped = new Set<FlowRun>();
+    for (const run of active) if ((await run.one(step)) === 'stop') stopped.add(run);
+    if (stopped.size) live = live.filter((run) => !stopped.has(run));
   }
 }

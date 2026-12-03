@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Flow } from './builtin-kinds.js';
 import { FlowRun, type FlowMethod } from './run.js';
+import { flow } from './flow.js';
 import { boot, flowCtx, MemoryDb, runSteps } from './testing.spec-helpers.js';
 
 const recorder = () => {
@@ -202,5 +203,39 @@ describe('errors', () => {
     const c = flowCtx();
     (c as { row?: unknown }).row = undefined;
     await expect(runSteps([Flow.set({ values: { a: '1' } })], 'before', c)).rejects.toThrow(/spec.ts: there is no record here to set fields on/);
+  });
+});
+
+describe('a flow over many rows at once (a batch save)', () => {
+  const bind = (steps: unknown[]) => flow({ steps: steps as never }).bindPhase('check', { file: 'spec.ts', op: 'save' }) as unknown as Record<'check' | 'checkMany', (c: unknown) => Promise<void>>;
+  const rows = (...ns: number[]) => ns.map((n) => flowCtx(new MemoryDb(), { dto: { n } }));
+  const n = (c: { dto?: unknown }) => (c.dto as { n: number }).n;
+
+  it("a step that can take many rows runs once for all of them; any other row by row; `when` is each row's", async () => {
+    const batches: number[][] = [];
+    const single: number[] = [];
+    const flowFile = bind([
+      Flow.doMany('all at once', (cs) => void batches.push(cs.map(n))),
+      Flow.do('each', (c) => void single.push(n(c)), { when: 'data.n > 1' }),
+      Flow.doMany('again', (cs) => void batches.push(cs.map(n)), { when: 'data.n != 2' }),
+    ]);
+    await flowFile.checkMany(rows(1, 2, 3));
+    expect([batches, single]).toEqual([[[1, 2, 3], [1, 3]], [2, 3]]);
+    // One row: the same steps, a batch of one (the rule is written once).
+    batches.length = 0;
+    await flowFile.check(rows(5)[0]);
+    expect(batches).toEqual([[5], [5]]);
+  });
+
+  it("each row's issues are its own; a row whose flow stops takes no later step", async () => {
+    const later: number[] = [];
+    const cs = rows(1, 2, 3);
+    await bind([
+      Flow.doMany('odd rows refused', (all) => all.filter((c) => n(c) % 2).forEach((c) => c.issues.field('n', 'odd'))),
+      Flow.if({ test: 'data.n = 2', then: [Flow.stop()] }),
+      Flow.do('after', (c) => void later.push(n(c))),
+    ]).checkMany(cs);
+    expect(cs.map((c) => c.issues.fields)).toEqual([{ n: ['odd'] }, {}, { n: ['odd'] }]);
+    expect(later).toEqual([1, 3]);
   });
 });

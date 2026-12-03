@@ -36,6 +36,7 @@ const KINDS: Array<[string, unknown, Phase[], 'row' | 'list' | 'any']> = [
   ['try', Flow.try({ steps: [] }), PHASES, 'any'],
   ['stop', Flow.stop(), PHASES, 'any'],
   ['do', Flow.do('code', () => undefined), PHASES, 'any'],
+  ['doMany', Flow.doMany('code', () => undefined), PHASES, 'any'],
   ['call', Flow.call({ method: 'm' }), PHASES, 'any'],
   ['where', Flow.where({ values: {} }), ['before'], 'list'],
   ['decorate', Flow.decorate({ values: {} }), ['after'], 'list'],
@@ -72,10 +73,10 @@ describe('phase helpers and file names', () => {
     }
   });
 
-  it('plain flow binds to any phase, and only that phase gets a function', () => {
+  it('plain flow binds to any phase, and only that phase gets a function (and its batch form, for a batch save)', () => {
     for (const phase of PHASES) {
       const bound = flow({ steps: [] }).bindPhase(phase, place);
-      expect(Object.keys(bound).sort()).toEqual(['describe', phase].sort());
+      expect(Object.keys(bound).sort()).toEqual(['describe', phase, `${phase}Many`].sort());
     }
   });
 

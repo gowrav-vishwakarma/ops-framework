@@ -70,6 +70,12 @@ export interface StepKind<A = Record<string, unknown>> {
   validate?(args: A): string | null;
   /** `'stop'` ends the flow (the remaining steps of this file do not run). */
   run(run: FlowRun, args: A): Promise<void | 'stop'>;
+  /**
+   * The step for many rows at once (a batch save, `createMany`): one read for all of them, each row's issues on its
+   * own run. Without it a batch runs `run` row by row. A kind that has it makes `run` this with one run, so the rule
+   * is written once.
+   */
+  runMany?(runs: FlowRun[], args: A): Promise<void>;
   describe(args: A): string;
 }
 

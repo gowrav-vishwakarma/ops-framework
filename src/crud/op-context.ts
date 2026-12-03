@@ -179,6 +179,14 @@ export interface Step<M extends Model, S extends object = Attrs, D = Attrs, U ex
   check?(c: OpContext<M, S, D, U>): Promise<void>;
   before?(c: OpContext<M, S, D, U>): Promise<void>;
   after?(c: OpContext<M, S, D, U>): Promise<void>;
+  /**
+   * The phase for a batch of new records at once (`createMany`): one read (or one insert) for every row, each row's
+   * issues on its own `c`. Without it a batch runs the phase's method row by row. Write a rule once: the single
+   * method can be this one with `[c]` (`Flow.doMany` does so).
+   */
+  checkMany?(cs: OpContext<M, S, D, U>[]): Promise<void>;
+  beforeMany?(cs: OpContext<M, S, D, U>[]): Promise<void>;
+  afterMany?(cs: OpContext<M, S, D, U>[]): Promise<void>;
 }
 
 export interface ListStep<M extends Model, S extends object = Attrs, U extends Actor = AuthUser> extends StepMeta<ListContext<M, S, U>> {

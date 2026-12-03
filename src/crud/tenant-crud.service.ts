@@ -113,6 +113,14 @@ export abstract class TenantCrudService<
     return this.required<AuditSink>(AUDIT_SINK, 'audit').record(t, ctx, { entityType: this.model.name, entityId, event, data });
   }
 
+  /** A batch save's audit rows: one write when the sink can (`recordMany`). */
+  protected override async recordMany(t: Transaction, ctx: ReqCtx<AuthUser>, entries: Array<{ entityId: number; event: string; data: Attrs | null }>): Promise<void> {
+    const sink = this.required<AuditSink>(AUDIT_SINK, 'audit');
+    const rows = entries.map((entry) => ({ entityType: this.model.name, ...entry }));
+    if (sink.recordMany) await sink.recordMany(t, ctx, rows);
+    else for (const row of rows) await sink.record(t, ctx, row);
+  }
+
   protected historyRows(ctx: ReqCtx<AuthUser>, id: number): Promise<unknown[]> {
     return this.required<AuditSink>(AUDIT_SINK, 'audit').history(ctx, this.model.name, id);
   }

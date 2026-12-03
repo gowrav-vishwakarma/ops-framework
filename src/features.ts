@@ -20,6 +20,8 @@ export const ACL_SOURCE = Symbol('ACL_SOURCE');
 /** Where every create, edit, delete and action is written, and where a record's history is read. */
 export interface AuditSink {
   record(t: Transaction, ctx: ReqCtx, entry: AuditEntry): Promise<void>;
+  /** Many entries in one write (a batch save); without it each is `record`ed. */
+  recordMany?(t: Transaction, ctx: ReqCtx, entries: AuditEntry[]): Promise<void>;
   /** Newest first, at most `limit` (default 200). */
   history(ctx: ReqCtx, entityType: string, entityId: number, limit?: number): Promise<unknown[]>;
 }

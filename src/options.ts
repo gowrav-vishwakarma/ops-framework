@@ -1,7 +1,8 @@
 import type { FreshStatisticsOptions } from './db/fresh-statistics.js';
 import type { CacheRule } from './cache/cache-rules.js';
 import type { Model } from 'sequelize-typescript';
-import type { AdminUser, AuthUser } from './auth/auth-user.js';
+import type { ModelStatic, WhereOptions } from 'sequelize';
+import type { AdminUser, AuthUser, ReqCtx } from './auth/auth-user.js';
 import type { PermissionEntry } from './acl/catalog-types.js';
 import type { ScopeDef } from './acl/scopes.js';
 import type { TenantRef } from './tenancy/context.js';
@@ -185,6 +186,13 @@ export interface FrameworkOptions {
     catalog: readonly PermissionEntry[];
     /** Admin scopes beyond `all` and `own` (a partner's companies...). */
     scopes?: ScopeDef<Model, AdminUser>[];
+    /**
+     * The data wall of a control-plane sign-in, per model: what it may reach at all, whatever its grants (a partner
+     * panel: the partner's own rows and its downline's; staff: their allotted partners). Added to every list, lookup,
+     * record read, write and action of every `ControlCrudService`, like the company pin on the tenant plane, so no
+     * screen can forget it. `null`: no wall for this caller and model. Not applied to uniqueness checks.
+     */
+    wall?: (ctx: ReqCtx<AdminUser>, model: ModelStatic<Model>) => WhereOptions | null;
     /** Maps verified admin-token claims to the admin. */
     userClaims: (claims: Record<string, unknown>) => AdminUser;
     /** Admin token lifetime. Default `8h`. */

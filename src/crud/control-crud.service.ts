@@ -49,6 +49,11 @@ export abstract class ControlCrudService<
     return null;
   }
 
+  /** `FrameworkOptions.admin.wall`: what the caller's panel may reach of this model at all. */
+  protected wall(ctx: ReqCtx<AdminUser>): WhereOptions | null {
+    return this.frameworkOptions?.admin?.wall?.(ctx, this.model as never) ?? null;
+  }
+
   protected stamps(ctx: ReqCtx<AdminUser>): Attrs {
     return this.hasAttribute('createdById') ? { createdById: ctx.user.id, updatedById: ctx.user.id } : {};
   }

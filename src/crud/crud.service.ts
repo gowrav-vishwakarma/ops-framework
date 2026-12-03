@@ -103,6 +103,15 @@ export abstract class CrudService<
   protected abstract planeTx<T>(work: (t: Transaction) => Promise<T>): Promise<T>;
   /** What every query must also match on this plane (the caller's company), or null. */
   protected abstract pin(ctx: ReqCtx<U>): WhereOptions | null;
+
+  /**
+   * The plane's data wall for this caller beyond the pin (the control plane's `FrameworkOptions.admin.wall`: what a
+   * panel's sign-in may reach at all). Added to every read and write like the pin and the scope, whatever the grant;
+   * not to uniqueness checks (a value stays unique across rows the caller cannot see). Default none.
+   */
+  protected wall(_ctx: ReqCtx<U>): WhereOptions | null {
+    return null;
+  }
   /** Columns set on a new row besides the DTO (company, created by). */
   protected abstract stamps(ctx: ReqCtx<U>): Attrs;
   /** Column set on every update (updated by). */
@@ -167,7 +176,7 @@ export abstract class CrudService<
   protected readonly jsonMerge: boolean = false;
 
   private ops = new OpsRegistry();
-  private frameworkOptions: FrameworkOptions | undefined;
+  protected frameworkOptions: FrameworkOptions | undefined;
   private scopeMap = new Map<string, ScopeDef>();
   private actionList: EntityAction<M, U>[] = [];
   private readonly logger = new Logger('Ops');
@@ -285,11 +294,11 @@ export abstract class CrudService<
     return countRows(t, sql, replacements);
   }
 
-  /** The plane's pin (the company) plus the reach of the granted permission's scope. An unknown scope is denied. */
+  /** The plane's pin (the company), its wall, plus the reach of the granted permission's scope. An unknown scope is denied. */
   scopeWhere(ctx: ReqCtx<U>): WhereOptions {
     const scope = this.scopeMap.get(ctx.scope) ?? (ctx.scope === 'all' ? (allScope as ScopeDef) : undefined);
     if (!scope) throw new ForbiddenException(`Unknown access scope "${ctx.scope}"`);
-    const parts = [this.pin(ctx), scope.where(ctx as never, this.model as never, { partyFields: this.partyFields })].filter((part): part is WhereOptions => part !== null);
+    const parts = [this.pin(ctx), this.wall(ctx), scope.where(ctx as never, this.model as never, { partyFields: this.partyFields })].filter((part): part is WhereOptions => part !== null);
     return (parts.length === 0 ? {} : parts.length === 1 ? parts[0] : { [Op.and]: parts }) as WhereOptions;
   }
 

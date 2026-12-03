@@ -56,8 +56,16 @@ export interface AuthUser extends Actor, AuthUserExtension {
  */
 export interface AdminUser extends Actor {
   kind: string;
+  /**
+   * The control-plane panel this sign-in belongs to (Ankpal: `'partner'` for a partner's people). Unset: the main
+   * admin panel (`MAIN_PANEL`). A route serves only the panels its `@AdminRoutes(...)` names.
+   */
+  panel?: string;
   extra: Record<string, unknown>;
 }
+
+/** The panel of a control-plane sign-in without its own `panel`, and of `@AdminRoutes()` without names. */
+export const MAIN_PANEL = 'admin';
 
 /** What a controller hands its service: who is asking, how far the permission reaches, and its limits. */
 export interface ReqCtx<U extends Actor = AuthUser> {

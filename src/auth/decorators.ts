@@ -1,5 +1,5 @@
 import { createParamDecorator, SetMetadata, type ExecutionContext } from '@nestjs/common';
-import type { AclScope, Actor, AdminUser, AuthUser, Limits, ReqCtx } from './auth-user.js';
+import { MAIN_PANEL, type AclScope, type Actor, type AdminUser, type AuthUser, type Limits, type ReqCtx } from './auth-user.js';
 
 export const IS_PUBLIC = 'fw:public';
 export const IS_LOGIN_TOKEN = 'fw:login-token';
@@ -24,8 +24,11 @@ export const LoginToken = () => SetMetadata(IS_LOGIN_TOKEN, true);
 /**
  * The controller is part of the admin side (control plane): only admin tokens (`typ: 'admin'`) are
  * accepted, no tenant context is set, and permissions are the admin's. A company token is refused.
+ * `panels`: the control-plane panels it serves (`AdminUser.panel`); none named: the main admin panel only
+ * (`MAIN_PANEL`), so a partner's sign-in never opens an admin route by default. Name `MAIN_PANEL` beside another
+ * panel for a route both serve.
  */
-export const AdminRoutes = () => SetMetadata(IS_ADMIN, true);
+export const AdminRoutes = (...panels: string[]) => SetMetadata(IS_ADMIN, panels.length ? panels : [MAIN_PANEL]);
 
 /**
  * Who the route (or controller) serves besides, or instead of, the company's users: names from

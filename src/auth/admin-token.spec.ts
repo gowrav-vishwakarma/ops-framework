@@ -1,10 +1,10 @@
 import { UnauthorizedException, type ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { AdminTokenValidator } from '../features.js';
 import type { FrameworkOptions } from '../options.js';
-import type { AdminUser, AuthUser } from './auth-user.js';
+import { MAIN_PANEL, type AdminUser, type AuthUser } from './auth-user.js';
 import { AdminRoutes } from './decorators.js';
 import { JwtAuthGuard } from './jwt-auth.guard.js';
 
@@ -17,7 +17,10 @@ const options = {
     userClaims: (c: Record<string, unknown>) => ({ id: 1, companyId: Number(c.companyId) }) as unknown as AuthUser,
     tokenKind: (c: Record<string, unknown>) => (c.role === 'admin' && typeof c.employeeId === 'number' ? 'admin' : c.companyId != null ? 'access' : 'login'),
   },
-  admin: { catalog: [], userClaims: (c: Record<string, unknown>) => ({ id: Number(c.employeeId), name: 'a', kind: 'admin', roleId: null, aclVersion: 0, extra: {} }) as unknown as AdminUser },
+  admin: {
+    catalog: [],
+    userClaims: (c: Record<string, unknown>) => ({ id: Number(c.employeeId), name: 'a', kind: 'admin', ...(c.panel ? { panel: c.panel } : {}), roleId: null, aclVersion: 0, extra: {} }) as unknown as AdminUser,
+  },
 } as unknown as FrameworkOptions;
 
 class CompanyRoutes {
@@ -25,6 +28,15 @@ class CompanyRoutes {
 }
 @AdminRoutes()
 class AdminSide {
+  list() {}
+}
+
+@AdminRoutes('partner')
+class PartnerSide {
+  list() {}
+}
+@AdminRoutes(MAIN_PANEL, 'partner')
+class BothPanels {
   list() {}
 }
 
@@ -53,5 +65,16 @@ describe('admin tokens', () => {
     expect(ok.request.admin).toMatchObject({ id: 5, extra: { checked: true } });
     const revoked = await jwt.signAsync({ employeeId: 5, role: 'admin' }, { jwtid: 'revoked' });
     await expect(guard(validator).canActivate(ctx(AdminSide, revoked).context)).rejects.toThrow('Session revoked');
+  });
+
+  it('each control-plane panel opens only the routes naming it; no names is the main admin panel only', async () => {
+    const admin = await jwt.signAsync({ employeeId: 5, role: 'admin' });
+    const partner = await jwt.signAsync({ employeeId: 9, role: 'admin', panel: 'partner' });
+    const validate = vi.fn(() => Promise.resolve());
+    const opens = (type: typeof AdminSide, token: string) => guard({ validate }).canActivate(ctx(type, token).context).then(() => true, (error: Error) => error.message);
+    expect([await opens(AdminSide, admin), await opens(PartnerSide, admin), await opens(BothPanels, admin)]).toEqual([true, 'This sign-in cannot open this page', true]);
+    expect([await opens(AdminSide, partner), await opens(PartnerSide, partner), await opens(BothPanels, partner)]).toEqual(['This sign-in cannot open this page', true, true]);
+    // A refused panel never reaches the session check.
+    expect(validate).toHaveBeenCalledTimes(4);
   });
 });

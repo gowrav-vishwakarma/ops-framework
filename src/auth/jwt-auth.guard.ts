@@ -7,6 +7,7 @@ import { PARTITION } from '../tenancy/partition.js';
 import { ADMIN_TOKEN_VALIDATOR, API_KEY_VALIDATOR, type AdminTokenValidator, type ApiKeyValidator } from '../features.js';
 import { AUDIENCES, IS_ADMIN, IS_LOGIN_TOKEN, IS_PUBLIC, type CtxRequest } from './decorators.js';
 import { setActor } from './actor.js';
+import { MAIN_PANEL } from './auth-user.js';
 
 export type TokenKind = 'access' | 'login' | 'admin' | null;
 
@@ -65,11 +66,13 @@ export class JwtAuthGuard implements CanActivate {
     }
     const kind = (this.options.auth.tokenKind ?? defaultTokenKind)(claims);
     if (kind === 'access' && served && !served.includes('company')) throw new UnauthorizedException('This page is not for company users');
-    const adminRoute = this.reflector.getAllAndOverride<boolean>(IS_ADMIN, targets) === true;
-    if (adminRoute || kind === 'admin') {
-      if (!adminRoute) throw new UnauthorizedException('An admin token cannot open company data');
+    const panels = this.reflector.getAllAndOverride<string[] | undefined>(IS_ADMIN, targets);
+    if (panels || kind === 'admin') {
+      if (!panels) throw new UnauthorizedException('An admin token cannot open company data');
       if (kind !== 'admin' || !this.options.admin) throw new UnauthorizedException('Admin sign-in required');
       const admin = this.options.admin.userClaims(claims);
+      // Each control-plane panel (the admin panel, a partner panel) opens only the routes that serve it.
+      if (!panels.includes(admin.panel ?? MAIN_PANEL)) throw new UnauthorizedException('This sign-in cannot open this page');
       const extra = await this.adminTokens?.validate(claims, admin, request);
       request.admin = extra ? { ...admin, ...extra } : admin;
       setActor(request.admin.id, 'admin');

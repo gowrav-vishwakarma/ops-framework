@@ -33,6 +33,8 @@ interface CrudOptions<S> {
   query?: Type<ListQueryDto>;
   /** `control`: an admin-panel collection (`ControlCrudService`), reachable with admin tokens only. */
   plane?: 'tenant' | 'control';
+  /** With `plane: 'control'`: the control-plane panels served (`@AdminRoutes(...panels)`); default the main admin panel. */
+  panels?: string[];
   /**
    * The plain writes offered (default all): a collection written only through its own actions (a picklist's `create`
    * action, imported statements) lists fewer, and the others are not routes at all (not in the contract either). The
@@ -193,7 +195,7 @@ export function crudController<S extends object>(
     if (!reads.has(read)) delete (proto as unknown as Record<string, unknown>)[read];
   }
 
-  if (options.plane === 'control') AdminRoutes()(CrudBase);
+  if (options.plane === 'control') AdminRoutes(...(options.panels ?? []))(CrudBase);
   return CrudBase as unknown as Type<CrudRoutes<S>>;
 }
 
@@ -246,7 +248,7 @@ export interface LookupRoutes<S> {
  * this app (states, currencies). The service is a CRUD service; its other routes are not offered. `plane: 'control'`:
  * an admin-panel collection's lookups (`ControlCrudService`), admin tokens only.
  */
-export function lookupController<S extends object>(options: { service: Type<S>; plane?: 'tenant' | 'control' }): Type<LookupRoutes<S>> {
+export function lookupController<S extends object>(options: { service: Type<S>; plane?: 'tenant' | 'control'; panels?: string[] }): Type<LookupRoutes<S>> {
   abstract class LookupBase {
     @Inject(options.service) readonly service: S;
 
@@ -257,6 +259,6 @@ export function lookupController<S extends object>(options: { service: Type<S>; 
   }
   Reflect.defineMetadata('design:paramtypes', [Object, String, LookupQueryDto, Object], LookupBase.prototype, 'lookup');
   Reflect.defineMetadata(ROUTE_WORK, READS, LookupBase.prototype.lookup);
-  if (options.plane === 'control') AdminRoutes()(LookupBase);
+  if (options.plane === 'control') AdminRoutes(...(options.panels ?? []))(LookupBase);
   return LookupBase as unknown as Type<LookupRoutes<S>>;
 }

@@ -46,6 +46,16 @@ import { currentWork, type SlotName } from '../request/request-work.js';
 export type { Attrs, EntityFlow };
 
 /** Rows in `table` pointing at this one by `column`. Deleting a row that is still used is refused. */
+/**
+ * Whether a stored value and a new one are the same for `changed`: as text for plain values (a number and its text are
+ * the same), as JSON for objects and lists (as text every object would read `[object Object]`).
+ */
+export function sameValue(a: unknown, b: unknown): boolean {
+  const json = (v: unknown) => v !== null && typeof v === 'object' && !(v instanceof Date);
+  if (json(a) || json(b)) return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  return String(a ?? '') === String(b ?? '');
+}
+
 export interface Dependent {
   table: string;
   column: string;
@@ -938,7 +948,7 @@ export abstract class CrudService<
       before,
       dto,
       rows,
-      changed: (field) => before === null || String(before[field] ?? '') !== String(c.row.get(field) ?? ''),
+      changed: (field) => before === null || sameValue(before[field], c.row.get(field)) === false,
       unique: async (field) => {
         const value = c.row.get(field);
         if (value === undefined || value === null || value === '') return;

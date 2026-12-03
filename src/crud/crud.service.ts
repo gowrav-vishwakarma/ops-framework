@@ -45,7 +45,6 @@ import { currentWork, type SlotName } from '../request/request-work.js';
 
 export type { Attrs, EntityFlow };
 
-/** Rows in `table` pointing at this one by `column`. Deleting a row that is still used is refused. */
 /**
  * Whether a stored value and a new one are the same for `changed`: as text for plain values (a number and its text are
  * the same), as JSON for objects and lists (as text every object would read `[object Object]`).
@@ -56,6 +55,7 @@ export function sameValue(a: unknown, b: unknown): boolean {
   return String(a ?? '') === String(b ?? '');
 }
 
+/** Rows in `table` pointing at this one by `column`. Deleting a row that is still used is refused. */
 export interface Dependent {
   table: string;
   column: string;

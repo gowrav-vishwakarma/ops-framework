@@ -36,7 +36,6 @@ export class RealtimeController {
       userId: Number(user.id),
       platformUserId: Number(user.platformUserId),
       branchIds: (user.branchIds ?? []).map(Number),
-      role: (user as AuthUser & { role?: string | null }).role ?? null,
       sessionKey: realtimeSessionKey(bearer),
       ...(this.options.extra ? { extra: this.options.extra(user) } : {}),
     };

@@ -11,9 +11,8 @@ export interface RealtimeSession {
   userId: number;
   platformUserId: number;
   branchIds: number[];
-  role?: string | null;
   sessionKey: string;
-  /** What the project's `extra` added at ticket time (shown to nobody; for its rooms and checks). */
+  /** What the project's `extra` added at ticket time (its role, panel, …; shown to nobody; for its rooms and checks). */
   extra?: Record<string, unknown>;
 }
 

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Transaction } from 'sequelize';
-import { CacheRules, type CacheRule } from './cache-rules.js';
+import { DataTypes, Model, Sequelize } from 'sequelize';
+import { CacheRules, installCacheRuleHooks, type CacheRule } from './cache-rules.js';
 
 function rules(list: CacheRule[]) {
   const service = new CacheRules({ get: (token: unknown) => token } as never, { cacheRules: list } as never);
@@ -77,6 +78,26 @@ describe('cache rules', () => {
       { companyId: 3, rows: [{ model: 'CompanySettings', id: 1, op: 'update', paths: ['accountSettings.branchWise'] }, { model: 'Series', id: 8, op: 'delete' }] },
       { companyId: 4, rows: [{ model: 'Series', op: 'update' }] },
     ]);
+  });
+
+  it('a JSON column set twice before its save (sent, then merged) still reports only what differs from the row as read', async () => {
+    const sequelize = new Sequelize('postgres://offline/none', { logging: false });
+    class Settings extends Model {}
+    Settings.init({ id: { type: DataTypes.INTEGER, primaryKey: true }, companyId: DataTypes.INTEGER, itemSettings: DataTypes.JSONB }, { sequelize, modelName: 'Settings' });
+    installCacheRuleHooks(Settings as never);
+    const run = vi.fn();
+    const service = new CacheRules({ get: (token: unknown) => token } as never, {} as never);
+    service.onModuleInit();
+    service.register({ id: 'changes', models: ['Settings'], details: true, run });
+    const row = Settings.build({ id: 1, companyId: 3, itemSettings: { qty: 2, rate: 2, batch: false } }, { isNewRecord: false });
+    await Settings.runHooks('afterFind', row, {});
+    row.set('itemSettings', { qty: 3 });
+    row.set('itemSettings', { qty: 3, rate: 2, batch: false });
+    const { t, commit } = transaction();
+    await Settings.runHooks('afterUpdate', row, { transaction: t });
+    await commit();
+    expect(run.mock.calls[0]![0]).toEqual([{ companyId: 3, rows: [{ model: 'Settings', id: 1, op: 'update', paths: ['itemSettings.qty'] }] }]);
+    await sequelize.close();
   });
 });
 

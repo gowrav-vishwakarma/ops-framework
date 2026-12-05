@@ -107,6 +107,11 @@ export class CacheRules implements OnModuleInit {
     return this.byModel.has(model);
   }
 
+  /** Whether a rule wants `model`'s rows in detail (its rows then keep a copy of their values as read). */
+  wantsDetails(model: string): boolean {
+    return this.byModel.get(model)?.some((rule) => rule.details === true) ?? false;
+  }
+
   /** Rows of `model` were written (in `t` when given); `op` and the rows' changes feed rules that ask for details. */
   written(model: string, rows: readonly Model[], t: Transaction | undefined, where?: unknown, op: RowWrite['op'] = 'update'): void {
     const rules = this.byModel.get(model);
@@ -173,14 +178,26 @@ function companyOfRow(rule: WriteRule, model: string, row: Model): unknown {
   return rule.companyOf ? rule.companyOf(plain, model) : plain[PARTITION.field];
 }
 
+/** The values a row was read with (models a details rule watches): Sequelize's `previous()` is only the value before the last `set`. */
+const AS_READ = Symbol('framework:as-read');
+type Tracked = Model & { [AS_READ]?: Record<string, unknown>; dataValues: Record<string, unknown> };
+
+function keepAsRead(row: Tracked): void {
+  row[AS_READ] = structuredClone(row.dataValues);
+}
+
 /** A row's id and, for an update, its changed attributes (into JSON columns) against the values it was read with. */
 function rowWrite(model: string, row: Model, op: RowWrite['op']): RowWrite {
-  const record = row as Model & { changed?: () => string[] | false; previous?: (key: string) => unknown; get: (key: string) => unknown };
+  const record = row as Tracked & { changed?: () => string[] | false; previous?: (key: string) => unknown; get: (key: string) => unknown };
   const pk = (row.constructor as { primaryKeyAttribute?: string }).primaryKeyAttribute ?? 'id';
   const id = ((record.get?.({ plain: true } as never) ?? record) as Record<string, unknown>)[pk];
   if (op !== 'update' || typeof record.changed !== 'function') return { model, id, op };
   const fields = record.changed() || [];
-  const paths = fields.flatMap((field) => changedPaths(record.previous?.(field), record.get(field), field));
+  const read = record[AS_READ];
+  const before = (field: string) => (read && field in read ? read[field] : record.previous?.(field));
+  const paths = fields.flatMap((field) => changedPaths(before(field), record.get(field), field));
+  // A later save of the same row compares with what this one stored.
+  if (read) keepAsRead(record);
   return { model, id, op, paths };
 }
 
@@ -200,6 +217,11 @@ export function installCacheRuleHooks(model: ModelCtor<Model>): void {
     const rules = CacheRules.instance;
     if (rules?.watches(model.name)) rules.written(model.name, rows, options?.transaction, options?.where, op);
   };
+  // Rows of models a details rule watches keep their values as read, for the changed paths of their update.
+  model.addHook('afterFind', 'framework:cache-rules-as-read', ((found: Model | Model[] | null) => {
+    if (!found || !CacheRules.instance?.wantsDetails(model.name)) return;
+    for (const row of Array.isArray(found) ? found : [found]) if (row && typeof row === 'object' && 'dataValues' in row) keepAsRead(row as Tracked);
+  }) as never);
   model.addHook('afterCreate', 'framework:cache-rules-create', ((row: Model, options: HookOptions) => report([row], options, 'create')) as never);
   model.addHook('afterUpdate', 'framework:cache-rules-update', ((row: Model, options: HookOptions) => report([row], options, 'update')) as never);
   model.addHook('afterDestroy', 'framework:cache-rules-destroy', ((row: Model, options: HookOptions) => report([row], options, 'delete')) as never);

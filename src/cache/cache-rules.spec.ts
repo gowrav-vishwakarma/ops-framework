@@ -85,6 +85,7 @@ describe('cache rules', () => {
     class Settings extends Model {}
     Settings.init({ id: { type: DataTypes.INTEGER, primaryKey: true }, companyId: DataTypes.INTEGER, itemSettings: DataTypes.JSONB }, { sequelize, modelName: 'Settings' });
     installCacheRuleHooks(Settings as never);
+    const hooks = Settings as unknown as { runHooks(name: string, ...args: unknown[]): Promise<void> };
     const run = vi.fn();
     const service = new CacheRules({ get: (token: unknown) => token } as never, {} as never);
     service.onModuleInit();
@@ -92,11 +93,11 @@ describe('cache rules', () => {
     const row = Settings.build({ id: 1, companyId: 3, itemSettings: { qty: 2, rate: 2, batch: false } }, { isNewRecord: false });
     // An included row (a model instance) rides on the read: only the row's own attributes are copied.
     (row as unknown as { dataValues: Record<string, unknown> }).dataValues.partner = Settings.build({ id: 9 });
-    await Settings.runHooks('afterFind', [row], {});
+    await hooks.runHooks('afterFind', [row], {});
     row.set('itemSettings', { qty: 3 });
     row.set('itemSettings', { qty: 3, rate: 2, batch: false });
     const { t, commit } = transaction();
-    await Settings.runHooks('afterUpdate', row, { transaction: t });
+    await hooks.runHooks('afterUpdate', row, { transaction: t });
     await commit();
     expect(run.mock.calls[0]![0]).toEqual([{ companyId: 3, rows: [{ model: 'Settings', id: 1, op: 'update', paths: ['itemSettings.qty'] }] }]);
     await sequelize.close();

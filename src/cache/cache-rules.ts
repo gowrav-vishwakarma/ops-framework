@@ -5,6 +5,7 @@ import type { Model, ModelCtor } from 'sequelize-typescript';
 import { FRAMEWORK_OPTIONS, type FrameworkOptions } from '../options.js';
 import { currentTenant } from '../tenancy/context.js';
 import { PARTITION } from '../tenancy/partition.js';
+import { changedPaths } from './json-paths.js';
 
 /**
  * A cache the project keeps of database rows (a company's context in Redis, a permission set in memory) and the models
@@ -24,7 +25,38 @@ export interface CacheRule {
   clear(companyIds: readonly number[], get: <T>(token: unknown) => T): Promise<void> | void;
 }
 
-type Pending = Map<CacheRule, Set<number>>;
+/** One row a watched write touched, for a rule that asks for details (`WriteRule.details`). */
+export interface RowWrite {
+  model: string;
+  /** The row's primary key, when the write named a row (a bulk statement without per-row hooks does not). */
+  id?: unknown;
+  op: 'create' | 'update' | 'delete';
+  /** An update's changed attributes as dotted paths, into JSON columns (`accountSettings.allowBranchWiseAccount`). */
+  paths?: string[];
+}
+
+/** What one committed transaction wrote for one company, for a write rule. */
+export interface CompanyWrites {
+  companyId: number;
+  /** Filled only for a rule with `details`. */
+  rows: RowWrite[];
+}
+
+/**
+ * Work that follows committed writes of some models, once per transaction: a cache rule clears a cache; the realtime
+ * module's change rules bump the company's version and tell its signed-in users. Registered by framework modules
+ * (`CacheRules.register`); projects declare cache rules in the options.
+ */
+export interface WriteRule {
+  id: string;
+  models: readonly string[];
+  companyOf?(row: Record<string, unknown>, model: string): number | null | undefined;
+  /** Collect each row's id, operation and changed paths (costs a diff per updated row). */
+  details?: boolean;
+  run(writes: readonly CompanyWrites[], get: <T>(token: unknown) => T): Promise<void> | void;
+}
+
+type Pending = Map<WriteRule, Map<number, RowWrite[]>>;
 
 const PENDING = new WeakMap<Transaction, Pending>();
 
@@ -35,22 +67,27 @@ function root(t: Transaction): Transaction {
   return current;
 }
 
-/** Runs the project's cache rules after the writes that make them stale (`options.cacheRules`). */
+const asWriteRule = (rule: CacheRule): WriteRule => ({
+  id: rule.id,
+  models: rule.models,
+  ...(rule.companyOf ? { companyOf: rule.companyOf } : {}),
+  run: (writes, get) => rule.clear(writes.map((w) => w.companyId), get),
+});
+
+/** Runs the project's cache rules and the framework's write rules after the writes they watch (`options.cacheRules`). */
 @Injectable()
 export class CacheRules implements OnModuleInit {
   private static current: CacheRules | undefined;
   private readonly logger = new Logger(CacheRules.name);
-  private readonly byModel = new Map<string, CacheRule[]>();
-  /** Writes without a transaction: cleared together on the next tick (a bulk statement fires once per row). */
+  private readonly byModel = new Map<string, WriteRule[]>();
+  /** Writes without a transaction: run together on the next tick (a bulk statement fires once per row). */
   private loose: Pending | null = null;
 
   constructor(
     private readonly moduleRef: ModuleRef,
     @Optional() @Inject(FRAMEWORK_OPTIONS) options?: FrameworkOptions,
   ) {
-    for (const rule of options?.cacheRules ?? []) {
-      for (const model of rule.models) this.byModel.set(model, [...(this.byModel.get(model) ?? []), rule]);
-    }
+    for (const rule of options?.cacheRules ?? []) this.register(asWriteRule(rule));
   }
 
   onModuleInit(): void {
@@ -61,26 +98,35 @@ export class CacheRules implements OnModuleInit {
     return CacheRules.current;
   }
 
+  /** Adds a rule (a framework module's, at its init). */
+  register(rule: WriteRule): void {
+    for (const model of rule.models) this.byModel.set(model, [...(this.byModel.get(model) ?? []), rule]);
+  }
+
   watches(model: string): boolean {
     return this.byModel.has(model);
   }
 
-  /** A row of `model` was written (in `t` when given). */
-  written(model: string, rows: readonly Model[], t: Transaction | undefined, where?: unknown): void {
+  /** Rows of `model` were written (in `t` when given); `op` and the rows' changes feed rules that ask for details. */
+  written(model: string, rows: readonly Model[], t: Transaction | undefined, where?: unknown, op: RowWrite['op'] = 'update'): void {
     const rules = this.byModel.get(model);
     if (!rules) return;
     const pending = this.pendingFor(t);
     const fromWhere = companyIn(where);
     const request = Number(currentTenant()?.ref.companyId);
     for (const rule of rules) {
-      const companies = pending.get(rule) ?? new Set<number>();
+      const companies = pending.get(rule) ?? new Map<number, RowWrite[]>();
       pending.set(rule, companies);
-      // A bulk update or delete without per-row hooks: the company its condition names, else the request's.
-      const found = rows.length ? rows.map((row) => companyOfRow(rule, model, row)) : [fromWhere];
-      for (const id of found) {
+      const add = (id: unknown, write: RowWrite | null) => {
         const company = Number(id ?? request);
-        if (Number.isInteger(company) && company > 0) companies.add(company);
-      }
+        if (!Number.isInteger(company) || company <= 0) return;
+        const list = companies.get(company) ?? [];
+        if (write) list.push(write);
+        companies.set(company, list);
+      };
+      // A bulk update or delete without per-row hooks: the company its condition names, else the request's.
+      if (!rows.length) add(fromWhere, rule.details ? { model, op } : null);
+      for (const row of rows) add(companyOfRow(rule, model, row), rule.details ? rowWrite(model, row, op) : null);
     }
   }
 
@@ -113,18 +159,29 @@ export class CacheRules implements OnModuleInit {
       [...pending].map(async ([rule, companies]) => {
         if (companies.size === 0) return;
         try {
-          await rule.clear([...companies], get);
+          await rule.run([...companies].map(([companyId, rows]) => ({ companyId, rows })), get);
         } catch (error) {
-          this.logger.warn(`Cache rule ${rule.id} failed for companies ${[...companies].join(', ')}: ${String(error)}`);
+          this.logger.warn(`Write rule ${rule.id} failed for companies ${[...companies.keys()].join(', ')}: ${String(error)}`);
         }
       }),
     );
   }
 }
 
-function companyOfRow(rule: CacheRule, model: string, row: Model): unknown {
+function companyOfRow(rule: WriteRule, model: string, row: Model): unknown {
   const plain = (row.get?.({ plain: true }) ?? row) as Record<string, unknown>;
   return rule.companyOf ? rule.companyOf(plain, model) : plain[PARTITION.field];
+}
+
+/** A row's id and, for an update, its changed attributes (into JSON columns) against the values it was read with. */
+function rowWrite(model: string, row: Model, op: RowWrite['op']): RowWrite {
+  const record = row as Model & { changed?: () => string[] | false; previous?: (key: string) => unknown; get: (key: string) => unknown };
+  const pk = (row.constructor as { primaryKeyAttribute?: string }).primaryKeyAttribute ?? 'id';
+  const id = ((record.get?.({ plain: true } as never) ?? record) as Record<string, unknown>)[pk];
+  if (op !== 'update' || typeof record.changed !== 'function') return { model, id, op };
+  const fields = record.changed() || [];
+  const paths = fields.flatMap((field) => changedPaths(record.previous?.(field), record.get(field), field));
+  return { model, id, op, paths };
 }
 
 /** The company a bulk update or delete names in its condition (`{ companyId: 7, … }`), when it names one. */
@@ -139,19 +196,19 @@ type HookOptions = { transaction?: Transaction; where?: unknown; individualHooks
 
 /** Hooks on one model the rules watch: every create, update, upsert and delete reports to `CacheRules`. */
 export function installCacheRuleHooks(model: ModelCtor<Model>): void {
-  const report = (rows: readonly Model[], options: HookOptions) => {
+  const report = (rows: readonly Model[], options: HookOptions, op: RowWrite['op']) => {
     const rules = CacheRules.instance;
-    if (rules?.watches(model.name)) rules.written(model.name, rows, options?.transaction, options?.where);
+    if (rules?.watches(model.name)) rules.written(model.name, rows, options?.transaction, options?.where, op);
   };
-  model.addHook('afterCreate', 'framework:cache-rules-create', ((row: Model, options: HookOptions) => report([row], options)) as never);
-  model.addHook('afterUpdate', 'framework:cache-rules-update', ((row: Model, options: HookOptions) => report([row], options)) as never);
-  model.addHook('afterDestroy', 'framework:cache-rules-destroy', ((row: Model, options: HookOptions) => report([row], options)) as never);
-  model.addHook('afterUpsert', 'framework:cache-rules-upsert', (([row]: [Model], options: HookOptions) => report(row ? [row] : [], options)) as never);
-  model.addHook('afterBulkCreate', 'framework:cache-rules-bulk-create', ((rows: Model[], options: HookOptions) => report(rows, options)) as never);
+  model.addHook('afterCreate', 'framework:cache-rules-create', ((row: Model, options: HookOptions) => report([row], options, 'create')) as never);
+  model.addHook('afterUpdate', 'framework:cache-rules-update', ((row: Model, options: HookOptions) => report([row], options, 'update')) as never);
+  model.addHook('afterDestroy', 'framework:cache-rules-destroy', ((row: Model, options: HookOptions) => report([row], options, 'delete')) as never);
+  model.addHook('afterUpsert', 'framework:cache-rules-upsert', (([row]: [Model], options: HookOptions) => report(row ? [row] : [], options, 'update')) as never);
+  model.addHook('afterBulkCreate', 'framework:cache-rules-bulk-create', ((rows: Model[], options: HookOptions) => report(rows, options, 'create')) as never);
   // A bulk update or delete without per-row hooks names its rows only by its condition.
-  const bulk = (options: HookOptions) => {
-    if (!options?.individualHooks) report([], options);
+  const bulk = (op: RowWrite['op']) => (options: HookOptions) => {
+    if (!options?.individualHooks) report([], options, op);
   };
-  model.addHook('afterBulkUpdate', 'framework:cache-rules-bulk-update', bulk as never);
-  model.addHook('afterBulkDestroy', 'framework:cache-rules-bulk-destroy', bulk as never);
+  model.addHook('afterBulkUpdate', 'framework:cache-rules-bulk-update', bulk('update') as never);
+  model.addHook('afterBulkDestroy', 'framework:cache-rules-bulk-destroy', bulk('delete') as never);
 }

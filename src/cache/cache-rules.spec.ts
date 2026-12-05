@@ -56,4 +56,27 @@ describe('cache rules', () => {
     expect(clear).toHaveBeenCalledTimes(1);
     expect(clear.mock.calls[0]![0]).toEqual([5, 6]);
   });
+
+  it('a rule with details gets each row: create and delete by id, an update with its changed paths into JSON columns', async () => {
+    const run = vi.fn();
+    const service = new CacheRules({ get: (token: unknown) => token } as never, {} as never);
+    service.register({ id: 'changes', models: ['CompanySettings', 'Series'], details: true, run });
+    const updated = {
+      get: (key?: unknown) => (typeof key === 'string' ? { branchWise: true, places: 2 } : { id: 1, companyId: 3 }),
+      changed: () => ['accountSettings'],
+      previous: () => ({ branchWise: false, places: 2 }),
+      constructor: { primaryKeyAttribute: 'id' },
+    } as never;
+    const { t, commit } = transaction();
+    service.written('CompanySettings', [updated], t, undefined, 'update');
+    service.written('Series', [row({ id: 8, companyId: 3 })], t, undefined, 'delete');
+    service.written('Series', [], t, { companyId: 4 }, 'update');
+    await commit();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0]![0]).toEqual([
+      { companyId: 3, rows: [{ model: 'CompanySettings', id: 1, op: 'update', paths: ['accountSettings.branchWise'] }, { model: 'Series', id: 8, op: 'delete' }] },
+      { companyId: 4, rows: [{ model: 'Series', op: 'update' }] },
+    ]);
+  });
 });
+

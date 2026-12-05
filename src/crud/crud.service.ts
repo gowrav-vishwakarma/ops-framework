@@ -1,4 +1,5 @@
 import { buildLookupFind, lookupParams, type LookupDef, type LookupQueryDto } from './lookup.js';
+import { sameValue } from './same-value.js';
 import { BadRequestException, ForbiddenException, HttpException, Inject, Logger, NotFoundException, type OnModuleInit, type Type } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { plainToInstance } from 'class-transformer';
@@ -45,15 +46,7 @@ import { currentWork, type SlotName } from '../request/request-work.js';
 
 export type { Attrs, EntityFlow };
 
-/**
- * Whether a stored value and a new one are the same for `changed`: as text for plain values (a number and its text are
- * the same), as JSON for objects and lists (as text every object would read `[object Object]`).
- */
-export function sameValue(a: unknown, b: unknown): boolean {
-  const json = (v: unknown) => v !== null && typeof v === 'object' && !(v instanceof Date);
-  if (json(a) || json(b)) return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-  return String(a ?? '') === String(b ?? '');
-}
+export { sameValue };
 
 /** Rows in `table` pointing at this one by `column`. Deleting a row that is still used is refused. */
 export interface Dependent {

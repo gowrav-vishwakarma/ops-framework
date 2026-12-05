@@ -23,6 +23,10 @@
     "./names": {
       "types": "./dist/names.d.ts",
       "default": "./dist/names.js"
+    },
+    "./realtime": {
+      "types": "./dist/realtime.d.ts",
+      "default": "./dist/realtime.js"
     }
   },
   "files": [
@@ -52,10 +56,14 @@
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
     "sequelize": "^6.37.8",
-    "sequelize-typescript": "^2.1.6"
+    "sequelize-typescript": "^2.1.6",
+    "socket.io": "^4.8.4"
   },
   "peerDependenciesMeta": {
     "ioredis": {
+      "optional": true
+    },
+    "socket.io": {
       "optional": true
     }
   },
@@ -81,6 +89,8 @@
     "rxjs": "^7.8.1",
     "sequelize": "^6.37.8",
     "sequelize-typescript": "^2.1.6",
+    "socket.io": "^4.8.4",
+    "socket.io-client": "^4.8.4",
     "typescript": "^6.0.2",
     "vitest": "^4.1.2"
   },

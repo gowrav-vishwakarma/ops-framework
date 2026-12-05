@@ -786,6 +786,54 @@ signs the user out, so revoking it stays an explicit step of the action that mea
 Raw SQL writes are not seen; name the cache in that step. In-process caches of other processes need `redis` set (the
 cluster bus carries `AclService.forgetCompany` and the like).
 
+The same watcher runs framework write rules (`WriteRule`, `CacheRules.register`): a rule with `details: true` also
+gets each row's id, operation and, for an update, its changed attributes as dotted paths into JSON columns
+(`accountSettings.allowBranchWiseAccount`, `changedPaths`). Only models a rule names pay for that diff; every other
+model's hook stops at one lookup.
+
+## Realtime (`@ops/framework/realtime`)
+
+Pushes to signed-in company users: settings changed, a sign-in ended, a job's progress. Needs the `socket.io`
+package; import `RealtimeModule.forRootAsync({ inject, useFactory })` after `FrameworkModule`.
+
+```ts
+RealtimeModule.forRootAsync({
+  inject: [AuthCache],
+  useFactory: (cache: AuthCache) => ({
+    origins: ['https://desk.example'],
+    namespaces: [
+      { name: 'ws-session', description: 'the sign-in: ended, signed in elsewhere' },
+      { name: 'ws-company', description: 'company settings and permissions changed' },
+    ],
+    stillValid: (session) => cache.holds(session),            // checked every 5 min; revocations close at once
+    changeRules: [{ id: 'company-context', models: ['CompanySettings', 'Series'], level: (paths) => levelOf(paths) }],
+  }),
+})
+```
+
+- **One path per concern, one connection.** Each namespace (`/ws-company`) has its own allowed client messages and
+  rooms; socket.io carries them all on one WebSocket (server path `/api/ws`, so the API's proxy rule serves it).
+- **Tickets, never tokens.** `POST /realtime/ticket` (a company sign-in) answers a one-time ticket that lives 30 s; the
+  client connects with `?ticket=` (WebSocket only, allowed origins only). The session (company, user, branches, a hash
+  of the token as `sessionKey`) stays on the server.
+- **Push only.** Writes stay HTTP operations (steps, ACL, audit). A client may send only a namespace's `intents`, each
+  with `parse` (wrong shape: socket closed) and `perSecond` (over it: closed); any other event closes the socket.
+- **Rooms are the server's.** Every socket joins `rooms.company`, `rooms.user`, `rooms.branch` (each of its branches) and
+  `rooms.session`; a namespace's `rooms(session)` adds more; an intent's handler may join rooms the server names.
+- **Sending:** `Realtime.toCompany / toUsers / toBranches / toRooms` from `c.afterCommit`; delivery goes through the
+  cluster bus, so any process may send and every process delivers to the sockets it holds.
+- **Ended sign-ins:** `Realtime.endSessions({ companyId, userIds })` or `({ sessionKeys: [realtimeSessionKey(token)] })`
+  closes those sockets at once; each hears `session.ended` with the reason. `stillValid` is the backstop.
+- **Company version and change rules.** A change rule's models are watched like a cache rule's (with details): after a
+  commit, each touched company's version rises once, the change (`version`, `rule`, `level`, `paths` as
+  `Model.path`, `by`, `at`) is logged (last 50, 7 days) and sent as `company.changed` on `ws-company`. An update that
+  changed nothing is no change. Every company response carries `X-Company-Version` (expose it in CORS); a client
+  behind it asks `GET /realtime/changes?since=<its version>` (`complete: false`: reload everything). `level(paths)` is
+  the project's (`pathMatches(patterns, path)` for lists of paths); `after` runs more work (end sessions on a
+  `reselect`).
+
+Tests: `src/realtime/realtime.spec.ts` boots the module with a fake framework and real socket.io clients.
+
 ## Soft delete and restore
 
 `tenantTable('invoices', indexes, { softDelete: true })` makes the model paranoid, and the service sets `protected readonly softDelete = true`. Delete then sets `deleted_at`, normal reads skip the row, and the framework adds a `restore` action (permission `<resource>.restore`, which must be in the catalog). `GET /<resource>?deleted=1` lists deleted records and needs that permission. A dependent that is also soft deleted sets `paranoid: true` in `dependents` so its deleted rows do not block.

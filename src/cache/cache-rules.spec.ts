@@ -90,7 +90,9 @@ describe('cache rules', () => {
     service.onModuleInit();
     service.register({ id: 'changes', models: ['Settings'], details: true, run });
     const row = Settings.build({ id: 1, companyId: 3, itemSettings: { qty: 2, rate: 2, batch: false } }, { isNewRecord: false });
-    await Settings.runHooks('afterFind', row, {});
+    // An included row (a model instance) rides on the read: only the row's own attributes are copied.
+    (row as unknown as { dataValues: Record<string, unknown> }).dataValues.partner = Settings.build({ id: 9 });
+    await Settings.runHooks('afterFind', [row], {});
     row.set('itemSettings', { qty: 3 });
     row.set('itemSettings', { qty: 3, rate: 2, batch: false });
     const { t, commit } = transaction();

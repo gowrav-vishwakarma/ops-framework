@@ -182,8 +182,20 @@ function companyOfRow(rule: WriteRule, model: string, row: Model): unknown {
 const AS_READ = Symbol('framework:as-read');
 type Tracked = Model & { [AS_READ]?: Record<string, unknown>; dataValues: Record<string, unknown> };
 
+/** A copy of the row's own attributes (never its included rows); a value it cannot copy is left out, never thrown. */
 function keepAsRead(row: Tracked): void {
-  row[AS_READ] = structuredClone(row.dataValues);
+  const attributes = (row.constructor as { rawAttributes?: Record<string, unknown> }).rawAttributes ?? {};
+  const copy: Record<string, unknown> = {};
+  for (const key of Object.keys(attributes)) {
+    if (!(key in row.dataValues)) continue;
+    const value = row.dataValues[key];
+    try {
+      copy[key] = value instanceof Date ? new Date(value) : value !== null && typeof value === 'object' ? JSON.parse(JSON.stringify(value)) : value;
+    } catch {
+      /* not copyable: its update falls back to previous() */
+    }
+  }
+  row[AS_READ] = copy;
 }
 
 /** A row's id and, for an update, its changed attributes (into JSON columns) against the values it was read with. */

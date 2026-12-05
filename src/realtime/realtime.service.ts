@@ -44,15 +44,17 @@ export class Realtime {
 
   /**
    * Closes sockets whose sign-in ended (revoked, removed from the company, blocked): a whole company, some of its
-   * users, or some sign-ins. Each socket hears `session.ended` with `reason` first.
+   * users (company user ids or platform ids), or some sign-ins. Each socket hears `session.ended` with `reason` first.
    */
-  async endSessions(match: { companyId: number; userIds?: readonly number[] } | { sessionKeys: readonly string[] }, reason: string): Promise<void> {
-    const to =
-      'sessionKeys' in match
-        ? match.sessionKeys.map(rooms.session)
-        : match.userIds
-          ? match.userIds.map((id) => rooms.user(match.companyId, id))
-          : [rooms.company(match.companyId)];
+  async endSessions(
+    match: { companyId: number; userIds?: readonly number[]; platformUserIds?: readonly number[] } | { sessionKeys: readonly string[] },
+    reason: string,
+  ): Promise<void> {
+    let to: string[];
+    if ('sessionKeys' in match) to = match.sessionKeys.map(rooms.session);
+    else if (match.userIds || match.platformUserIds)
+      to = [...(match.userIds ?? []).map((id) => rooms.user(match.companyId, id)), ...(match.platformUserIds ?? []).map((id) => rooms.account(match.companyId, id))];
+    else to = [rooms.company(match.companyId)];
     if (!to.length) return;
     await this.bus.publish<RealtimeMessage>(REALTIME_TOPIC, { kind: 'end', rooms: to, reason });
   }

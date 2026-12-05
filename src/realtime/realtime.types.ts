@@ -107,6 +107,8 @@ export const REALTIME_OPTIONS = Symbol('REALTIME_OPTIONS');
 export const rooms = {
   company: (companyId: number) => `c:${companyId}`,
   user: (companyId: number, userId: number) => `c:${companyId}:u:${userId}`,
+  /** The control-plane identity (`platformUserId`) in one company: every sign-in of that person there. */
+  account: (companyId: number, platformUserId: number) => `c:${companyId}:a:${platformUserId}`,
   branch: (companyId: number, branchId: number) => `c:${companyId}:b:${branchId}`,
   session: (sessionKey: string) => `s:${sessionKey}`,
 };

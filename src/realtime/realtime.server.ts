@@ -103,6 +103,7 @@ export class RealtimeServer implements OnApplicationBootstrap, OnApplicationShut
     void socket.join([
       rooms.company(session.companyId),
       rooms.user(session.companyId, session.userId),
+      rooms.account(session.companyId, session.platformUserId),
       rooms.session(session.sessionKey),
       ...session.branchIds.map((id) => rooms.branch(session.companyId, id)),
       ...(namespace.rooms?.(session) ?? []),

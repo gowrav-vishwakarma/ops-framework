@@ -184,6 +184,13 @@ describe('realtime: ended sign-ins', () => {
     await closed(user);
     expect(colleague.connected).toBe(true);
 
+    // By the platform identity (every sign-in of that person in the company).
+    const byAccount = await connect('ws-company', (await ticket({ companyId: 5, id: 4, platformUserId: 40 } as never)).body.ticket);
+    const accountEnded = next<{ reason: string }>(byAccount, 'session.ended');
+    await realtime.endSessions({ companyId: 5, platformUserIds: [40] }, 'revoked');
+    expect(await accountEnded).toEqual({ reason: 'revoked' });
+    expect(colleague.connected).toBe(true);
+
     const signed = await ticket({ companyId: 5, id: 3 });
     const socket = await connect('ws-company', signed.body.ticket);
     valid.delete(realtimeSessionKey(signed.token));

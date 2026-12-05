@@ -819,10 +819,10 @@ RealtimeModule.forRootAsync({
 - **Push only.** Writes stay HTTP operations (steps, ACL, audit). A client may send only a namespace's `intents`, each
   with `parse` (wrong shape: socket closed) and `perSecond` (over it: closed); any other event closes the socket.
 - **Rooms are the server's.** Every socket joins `rooms.company`, `rooms.user`, `rooms.branch` (each of its branches) and
-  `rooms.session`; a namespace's `rooms(session)` adds more; an intent's handler may join rooms the server names.
+  `rooms.account` (the platform identity) and `rooms.session`; a namespace's `rooms(session)` adds more; an intent's handler may join rooms the server names.
 - **Sending:** `Realtime.toCompany / toUsers / toBranches / toRooms` from `c.afterCommit`; delivery goes through the
   cluster bus, so any process may send and every process delivers to the sockets it holds.
-- **Ended sign-ins:** `Realtime.endSessions({ companyId, userIds })` or `({ sessionKeys: [realtimeSessionKey(token)] })`
+- **Ended sign-ins:** `Realtime.endSessions({ companyId, userIds | platformUserIds })` or `({ sessionKeys: [realtimeSessionKey(token)] })`
   closes those sockets at once; each hears `session.ended` with the reason. `stillValid` is the backstop.
 - **Company version and change rules.** A change rule's models are watched like a cache rule's (with details): after a
   commit, each touched company's version rises once, the change (`version`, `rule`, `level`, `paths` as

@@ -6,7 +6,7 @@ import type { Subscription } from './dispatcher.js';
 import type { EventEnvelope } from './envelope.js';
 import { EventTransport, type Deliver } from './event-transport.js';
 
-const streamOf = (contract: string) => `ops:events:${contract}`;
+/** The dead stream's name (under the deployment's `redis.prefix`). */
 export const DEAD_STREAM = 'ops:events:dead';
 /** Approximate cap per stream; consumers are expected to keep up. */
 const MAX_LEN = 100_000;
@@ -36,16 +36,26 @@ export class RedisStreamTransport extends EventTransport {
   private readonly pollMs: number;
   private readonly claimIdleMs: number;
 
-  constructor(url: string, options: { pollMs?: number; claimIdleMs?: number } = {}) {
+  private readonly prefix: string;
+  private readonly dead: string;
+
+  /** `prefix`: the deployment's (`redis.prefix`), before every stream name, so environments sharing a Redis stay apart. */
+  constructor(url: string, options: { pollMs?: number; claimIdleMs?: number; prefix?: string } = {}) {
     super();
+    this.prefix = options.prefix ?? '';
+    this.dead = `${this.prefix}${DEAD_STREAM}`;
     this.pollMs = options.pollMs ?? 200;
     this.claimIdleMs = options.claimIdleMs ?? CLAIM_IDLE_MS;
     this.writer = redisConnection(url, 'events-writer');
     this.reader = redisConnection(url, 'events-reader');
   }
 
+  private streamOf(contract: string): string {
+    return `${this.prefix}ops:events:${contract}`;
+  }
+
   async publish(envelope: EventEnvelope): Promise<void> {
-    await this.writer.xadd(streamOf(envelope.contract), 'MAXLEN', '~', MAX_LEN, '*', 'e', JSON.stringify(envelope));
+    await this.writer.xadd(this.streamOf(envelope.contract), 'MAXLEN', '~', MAX_LEN, '*', 'e', JSON.stringify(envelope));
   }
 
   async start(subscriptions: Subscription[], deliver: Deliver): Promise<void> {
@@ -68,7 +78,7 @@ export class RedisStreamTransport extends EventTransport {
    * then holds only events published since, none of them read, so none is lost. Another replica making it first is fine.
    */
   private async ensureGroup(subscription: Subscription, from: '$' | '0'): Promise<void> {
-    await this.writer.xgroup('CREATE', streamOf(subscription.contract.name), subscription.id, from, 'MKSTREAM').catch((error: Error) => {
+    await this.writer.xgroup('CREATE', this.streamOf(subscription.contract.name), subscription.id, from, 'MKSTREAM').catch((error: Error) => {
       if (!error.message.includes('BUSYGROUP')) throw error;
     });
   }
@@ -83,7 +93,7 @@ export class RedisStreamTransport extends EventTransport {
         for (const subscription of subscriptions) {
           try {
             if (claim) handled += await this.reclaim(subscription, deliver);
-            const reply = (await this.reader.xreadgroup('GROUP', subscription.id, this.consumer, 'COUNT', 50, 'STREAMS', streamOf(subscription.contract.name), '>')) as Array<[string, Entry[]]> | null;
+            const reply = (await this.reader.xreadgroup('GROUP', subscription.id, this.consumer, 'COUNT', 50, 'STREAMS', this.streamOf(subscription.contract.name), '>')) as Array<[string, Entry[]]> | null;
             for (const [, entries] of reply ?? []) for (const entry of entries) handled += await this.handle(subscription, entry, deliver);
           } catch (error) {
             // Redis lost the stream and its group: make them again, then read on (else NOGROUP for ever).
@@ -101,15 +111,15 @@ export class RedisStreamTransport extends EventTransport {
 
   /** Takes over messages another consumer of the group left unacknowledged. */
   private async reclaim(subscription: Subscription, deliver: Deliver): Promise<number> {
-    const stream = streamOf(subscription.contract.name);
+    const stream = this.streamOf(subscription.contract.name);
     const [, entries] = (await this.reader.xautoclaim(stream, subscription.id, this.consumer, this.claimIdleMs, '0-0', 'COUNT', 50)) as [string, Entry[]];
     let handled = 0;
     for (const entry of entries) {
       const pending = (await this.reader.xpending(stream, subscription.id, entry[0], entry[0], 1)) as Array<[string, string, number, number]>;
       if ((pending[0]?.[3] ?? 0) > MAX_DELIVERIES) {
-        await this.writer.xadd(DEAD_STREAM, 'MAXLEN', '~', MAX_LEN, '*', 'group', subscription.id, 'stream', stream, 'e', entry[1][1] ?? '');
+        await this.writer.xadd(this.dead, 'MAXLEN', '~', MAX_LEN, '*', 'group', subscription.id, 'stream', stream, 'e', entry[1][1] ?? '');
         await this.reader.xack(stream, subscription.id, entry[0]);
-        this.logger.error(`Event ${entry[0]} for ${subscription.id} parked on ${DEAD_STREAM} after ${MAX_DELIVERIES} deliveries`);
+        this.logger.error(`Event ${entry[0]} for ${subscription.id} parked on ${this.dead} after ${MAX_DELIVERIES} deliveries`);
         continue;
       }
       handled += await this.handle(subscription, entry, deliver);
@@ -120,12 +130,12 @@ export class RedisStreamTransport extends EventTransport {
   private async handle(subscription: Subscription, [id, fields]: Entry, deliver: Deliver): Promise<number> {
     const envelope = JSON.parse(fields[1] ?? '{}') as EventEnvelope;
     if (envelope.event !== subscription.event) {
-      await this.reader.xack(streamOf(subscription.contract.name), subscription.id, id);
+      await this.reader.xack(this.streamOf(subscription.contract.name), subscription.id, id);
       return 0;
     }
     try {
       await deliver(subscription, envelope);
-      await this.reader.xack(streamOf(subscription.contract.name), subscription.id, id);
+      await this.reader.xack(this.streamOf(subscription.contract.name), subscription.id, id);
     } catch (error) {
       this.logger.warn(`${subscription.id} failed on ${envelope.contract}.${envelope.event} ${envelope.id}; retried later: ${error instanceof Error ? error.message : String(error)}`);
     }

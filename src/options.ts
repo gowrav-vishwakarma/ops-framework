@@ -156,10 +156,13 @@ export interface FrameworkOptions {
    */
   cacheRules?: readonly CacheRule[];
   /**
-   * Redis shared by every process of the deployment: the cluster bus (cache invalidation) and
-   * service events. Unset: one process only (local bus, in-process events).
+   * Redis shared by every process of the deployment: the cluster bus (cache invalidation, realtime delivery), service
+   * events and the realtime store (tickets, company versions). Unset: one process only (local bus, in-process events,
+   * realtime in memory); set it whenever the deployment runs more than one process (autoscaling). `prefix` goes before
+   * every key, channel and stream the framework writes there (the environment's name, e.g. `qa:`), so environments or
+   * projects sharing one Redis never hear each other; default none.
    */
-  redis?: { url: string };
+  redis?: { url: string; prefix?: string };
   /**
    * Every HTTP request's time slots (`@Slot`, an action's `slot`): `{ slots: { fast, medium, slow } }` in
    * milliseconds, default 30 s, 120 s and 10 min. Over its slot a request stops with 503 `timeout` (a write rolled back).

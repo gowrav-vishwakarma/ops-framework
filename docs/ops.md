@@ -445,7 +445,8 @@ The options (`FrameworkOptions`) carry the rest:
 | `secretKey`, `dbSync`, `controlDbUri`, `migrations`, `shardPool`, `shardIdleMs` | owned-schema and pool settings; `encryptSecret(plain, key)` / `decryptSecret(stored, key)` (AES-256-GCM, what shard connection strings use) are exported for a project's own secrets at rest |
 | `schemaParity` | `block` (503, default when owned), `warn` (logged once per schema, default when external), `off` |
 | `refs.undeclared` | undeclared id columns when building a schema: `error`, `warn` (default), `off` |
-| `redis`, `services`, `admin` | as before |
+| `redis` | `{ url, prefix? }`: Redis shared by every process of the deployment: the cluster bus (cache invalidation, realtime delivery), service events and the realtime store. **Set it whenever the deployment runs more than one process (autoscaling)**; unset = one process. `prefix` (the environment, e.g. `qa:`) goes before every key, channel and stream, so environments sharing one Redis never hear each other |
+| `services`, `admin` | as before |
 | `requests.slots` | time slots in milliseconds: `{ fast: 30000, medium: 120000, slow: 600000 }` (the defaults; see *A request's life*) |
 | `idempotency` | `{ redis: { url }, prefix, ttlMs }`: idempotent saves (`Idempotency-Key`); without `redis` keys are ignored |
 | `logging.http` | `off`, `basic` (default: a `request.start` and a `request.finish` line per request, as JSON under `HTTP`: method, URL, company, tenant, user, status, ms, and `queries`: the SQL statements the request sent on every pool), `verbose` (also the payload and the response body, errors included). Passwords are `[REDACTED]`, tokens cut to their start (`logging.redact` adds keys); bodies cut at `logging.bodyLimit` (4000); `logging.skip` paths are not logged (`/api/health`) |
@@ -822,6 +823,10 @@ RealtimeModule.forRootAsync({
   `rooms.account` (the platform identity) and `rooms.session`; a namespace's `rooms(session)` adds more; an intent's handler may join rooms the server names.
 - **Sending:** `Realtime.toCompany / toUsers / toBranches / toRooms` from `c.afterCommit`; delivery goes through the
   cluster bus, so any process may send and every process delivers to the sockets it holds.
+- **Several processes (autoscaling).** Set the framework's `redis` (with the environment's `prefix`): tickets are
+  one-time keys any process consumes (GETDEL), company versions an INCR, delivery the bus; each socket stays on the
+  process it reached (WebSocket only, no polling, so no sticky sessions at the load balancer). Without `redis` a ticket
+  made on one process is refused by another and a change reaches only that process's sockets.
 - **Ended sign-ins:** `Realtime.endSessions({ companyId, userIds | platformUserIds })` or `({ sessionKeys: [realtimeSessionKey(token)] })`
   closes those sockets at once; each hears `session.ended` with the reason. `stillValid` is the backstop.
 - **Company version and change rules.** A change rule's models are watched like a cache rule's (with details): after a

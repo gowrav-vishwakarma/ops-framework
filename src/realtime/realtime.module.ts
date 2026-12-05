@@ -23,7 +23,7 @@ const store: Provider = {
   inject: [FRAMEWORK_OPTIONS, REALTIME_OPTIONS],
   useFactory: (framework: FrameworkOptions, options: RealtimeOptions): RealtimeStore => {
     const log = { size: options.changeLog?.size ?? 50, ttlSeconds: options.changeLog?.ttlSeconds ?? 7 * 24 * 3600 };
-    return framework.redis ? new RedisRealtimeStore(redisConnection(framework.redis.url, 'realtime'), options.prefix ?? 'ops:rt:', log) : new MemoryRealtimeStore(log.size);
+    return framework.redis ? new RedisRealtimeStore(redisConnection(framework.redis.url, 'realtime'), options.prefix ?? `${framework.redis.prefix ?? ''}ops:rt:`, log) : new MemoryRealtimeStore(log.size);
   },
 };
 

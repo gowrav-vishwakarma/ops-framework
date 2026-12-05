@@ -214,7 +214,7 @@ export class FrameworkModule implements NestModule {
       {
         provide: ClusterBus,
         inject: [FRAMEWORK_OPTIONS],
-        useFactory: (framework: FrameworkOptions) => (framework.redis ? new RedisBus(framework.redis.url) : new LocalBus()),
+        useFactory: (framework: FrameworkOptions) => (framework.redis ? new RedisBus(framework.redis.url, framework.redis.prefix) : new LocalBus()),
       },
       {
         provide: JwtService,
@@ -243,7 +243,7 @@ export class FrameworkModule implements NestModule {
             {
               provide: EventTransport,
               inject: [FRAMEWORK_OPTIONS],
-              useFactory: (framework: FrameworkOptions) => (framework.redis ? new RedisStreamTransport(framework.redis.url) : new LocalEventTransport()),
+              useFactory: (framework: FrameworkOptions) => (framework.redis ? new RedisStreamTransport(framework.redis.url, { prefix: framework.redis.prefix }) : new LocalEventTransport()),
             },
             ServiceDispatcher,
             RemoteCalls,

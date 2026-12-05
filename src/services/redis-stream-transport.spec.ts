@@ -44,7 +44,7 @@ const redis = vi.hoisted(() => {
     },
     disconnect() {},
   };
-  return { connection, lose: () => streams.clear() };
+  return { connection, lose: () => streams.clear(), names: () => [...streams.keys()] };
 });
 vi.mock('../cluster/redis.js', () => ({ redisConnection: () => redis.connection }));
 
@@ -77,5 +77,24 @@ describe('Redis streams transport', () => {
     await transport.publish(envelope('after'));
     await until(() => delivered.length === 2);
     expect(delivered).toEqual(['before', 'after']);
+  });
+
+  it("writes under the deployment's prefix: two environments on one Redis keep their own streams and never deliver each other's events", async () => {
+    redis.lose();
+    const qa: string[] = [];
+    const prod: string[] = [];
+    transport = new RedisStreamTransport('redis://test', { pollMs: 5, prefix: 'qa:' });
+    const other = new RedisStreamTransport('redis://test', { pollMs: 5, prefix: 'production:' });
+    try {
+      await transport.start([subscription], async (_s, e) => void qa.push((e as { id: string }).id));
+      await other.start([subscription], async (_s, e) => void prod.push((e as { id: string }).id));
+      await transport.publish(envelope('qa-1'));
+      await until(() => qa.length === 1);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect([qa, prod]).toEqual([['qa-1'], []]);
+      expect(redis.names().sort()).toEqual(['production:ops:events:trips', 'qa:ops:events:trips']);
+    } finally {
+      await other.stop();
+    }
   });
 });

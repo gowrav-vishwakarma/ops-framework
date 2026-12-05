@@ -2,7 +2,8 @@ import type { Redis } from 'ioredis';
 import { ClusterBus } from './cluster-bus.js';
 import { redisConnection } from './redis.js';
 
-const CHANNEL = 'ops:bus';
+/** The bus's channel, under the deployment's `redis.prefix`. */
+export const BUS_CHANNEL = 'ops:bus';
 
 /**
  * The cluster bus over Redis pub/sub: every process of the deployment receives every message,
@@ -15,11 +16,15 @@ export class RedisBus extends ClusterBus {
   private readonly pub: Redis;
   private readonly sub: Redis;
 
-  constructor(url: string) {
+  private readonly channel: string;
+
+  /** `prefix`: the deployment's (`redis.prefix`), so environments sharing a Redis never hear each other's messages. */
+  constructor(url: string, prefix = '') {
     super();
+    this.channel = `${prefix}${BUS_CHANNEL}`;
     this.pub = redisConnection(url, 'bus-pub');
     this.sub = redisConnection(url, 'bus-sub');
-    void this.sub.subscribe(CHANNEL);
+    void this.sub.subscribe(this.channel);
     this.sub.on('message', (_channel: string, raw: string) => {
       try {
         const { topic, payload } = JSON.parse(raw) as { topic: string; payload: unknown };
@@ -31,7 +36,7 @@ export class RedisBus extends ClusterBus {
   }
 
   async publish<T>(topic: string, payload: T): Promise<void> {
-    await this.pub.publish(CHANNEL, JSON.stringify({ topic, payload }));
+    await this.pub.publish(this.channel, JSON.stringify({ topic, payload }));
   }
 
   async onApplicationShutdown(): Promise<void> {

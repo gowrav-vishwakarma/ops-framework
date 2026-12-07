@@ -8,6 +8,7 @@ import { REALTIME_TOPIC, type RealtimeMessage } from './realtime.service.js';
 import { REALTIME_STORE } from './realtime.tokens.js';
 import type { RealtimeStore } from './realtime-store.js';
 import { REALTIME_OPTIONS, rooms, type RealtimeNamespace, type RealtimeOptions, type RealtimeSession } from './realtime.types.js';
+import { runTagged } from '../request/query-source.js';
 
 type AdmittedRequest = IncomingMessage & { realtime?: RealtimeSession };
 
@@ -54,7 +55,7 @@ export class RealtimeServer implements OnApplicationBootstrap, OnApplicationShut
     this.unsubscribe = this.bus.subscribe<RealtimeMessage>(REALTIME_TOPIC, (message) => this.deliver(message));
     const every = this.options.recheckMs ?? 5 * 60_000;
     if (this.options.stillValid && every > 0) {
-      this.timer = setInterval(() => void this.recheck(), every);
+      this.timer = setInterval(() => void runTagged('realtime-recheck', () => this.recheck()), every);
       this.timer.unref();
     }
   }

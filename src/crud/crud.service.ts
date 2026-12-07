@@ -43,6 +43,7 @@ import { checkRefsMany } from './ref-checks.js';
 import { guardsFor, RowGuardRegistry, type RowGuard } from './row-guard.js';
 import { runAsOperation, type OperationAccess } from './write-guard.js';
 import { currentWork, type SlotName } from '../request/request-work.js';
+import { withQueryAt } from '../request/query-source.js';
 
 export type { Attrs, EntityFlow };
 
@@ -91,6 +92,19 @@ const restoreAction: EntityAction<Model, Actor> = {
  * `save/` steps run on both create and update. The service itself is configuration only: lists,
  * `toCreate`/`toUpdate` mapping, `editLocks`, `dependents`, scopes, limits and the action declarations.
  */
+/**
+ * Names the operation a method runs (`<Model>.<op>`) in the tags of the statements it sends, with or without step
+ * files: a slow list count reads `op:SalesInvoice.list step:main`… as the database's monitoring shows it.
+ */
+function namesOp(op: (...args: never[]) => string) {
+  return (_target: object, _key: string, descriptor: PropertyDescriptor): void => {
+    const original = descriptor.value as (...args: unknown[]) => unknown;
+    descriptor.value = function (this: { model: { name: string } }, ...args: unknown[]) {
+      return withQueryAt({ op: `${this.model.name}.${op(...(args as never[]))}` }, () => original.apply(this, args));
+    };
+  };
+}
+
 export abstract class CrudService<
   M extends Model,
   TCreate extends object,
@@ -404,6 +418,7 @@ export abstract class CrudService<
    * add conditions, includes or ordering to the context, and `after` steps decorate the rows.
    * `?view=<name>` runs `ops/list-<view>/` after the shared `ops/list/` steps.
    */
+  @namesOp((_ctx: unknown, query: { view?: string }) => (query.view ? `list-${query.view}` : 'list'))
   async list(ctx: ReqCtx<U>, query: TQuery): Promise<Paged<M>> {
     const op = query.view ? `list-${query.view}` : 'list';
     if (query.view && !this.ops.has(op)) throw new NotFoundException(`Unknown list view: ${query.view}`);
@@ -446,6 +461,7 @@ export abstract class CrudService<
    * list grant's scope when they have one (or the lookup's own permission), only the lookup's allowed fields, `q` in
    * its search fields, `ops/lookup-<name>/` steps around the read. Plain rows, no count.
    */
+  @namesOp((_ctx: unknown, name: string) => `lookup-${name}`)
   async lookup(ctx: ReqCtx<U>, name: string, query: LookupQueryDto, raw: Record<string, unknown> = {}): Promise<Attrs[]> {
     const def = Object.prototype.hasOwnProperty.call(this.lookups, name) ? this.lookups[name] : undefined;
     if (!def) throw new NotFoundException(`Unknown lookup: ${name}`);
@@ -503,6 +519,7 @@ export abstract class CrudService<
   }
 
   /** The row with its detail includes and `_locks`: fields the form must not let the user change now. */
+  @namesOp(() => 'read')
   async get(ctx: ReqCtx<U>, id: number, t?: Transaction, options: { actions?: boolean; deleted?: boolean } = {}): Promise<M> {
     const deleted = await this.deletedAllowed(ctx, options.deleted === true);
     const row = await this.model.findOne({
@@ -589,6 +606,7 @@ export abstract class CrudService<
     return { label, limits: limitsFor(op, this.limits), guards: this.guards, refs: true, json: this.jsonColumns, jsonMerge: this.jsonMerge, jsonStrict: this.frameworkOptions?.payloads?.strict ?? 'error', state };
   }
 
+  @namesOp(() => 'create')
   async create(ctx: ReqCtx<U>, dto: TCreate, outer?: Transaction, confirmed = false): Promise<unknown> {
     dto = this.checkedPayload('create', dto);
     let result: unknown;
@@ -617,6 +635,7 @@ export abstract class CrudService<
    * step, a database error) fails the whole call, rolled back. `validateOnly`: the checks only, nothing written.
    * Warnings are each row's refusal unless `confirmed`. A `500-execute` create runs per row.
    */
+  @namesOp(() => 'create')
   async createMany(ctx: ReqCtx<U>, dtos: readonly TCreate[], options: CreateManyOptions = {}, outer?: Transaction): Promise<CreateManyOutcome[]> {
     const outcomes: CreateManyOutcome[] = dtos.map((_, index) => ({ index, ok: true, errors: {} }));
     const checked: Array<{ index: number; dto: TCreate }> = [];
@@ -671,6 +690,7 @@ export abstract class CrudService<
     return outcomes;
   }
 
+  @namesOp(() => 'update')
   async update(ctx: ReqCtx<U>, id: number, dto: TUpdate, outer?: Transaction, confirmed = false): Promise<unknown> {
     dto = this.checkedPayload('update', dto);
     let result: unknown;
@@ -700,6 +720,7 @@ export abstract class CrudService<
     return result !== undefined ? result : this.get(ctx, id, outer);
   }
 
+  @namesOp(() => 'delete')
   async remove(ctx: ReqCtx<U>, id: number, outer?: Transaction, confirmed = false): Promise<unknown> {
     let result: unknown;
     await this.inTx(outer, async (t) => {
@@ -720,6 +741,7 @@ export abstract class CrudService<
    * A named read of one record: `ops/view-<name>/` steps build `c.result` (print data, usage
    * summary). Without a result it returns the record. Needs only the entity's `view` permission.
    */
+  @namesOp((_ctx: unknown, _id: unknown, name: string) => `view-${name}`)
   async view(ctx: ReqCtx<U>, id: number, name: string): Promise<unknown> {
     const op = `view-${name}`;
     if (!this.ops.has(op)) throw new NotFoundException(`Unknown view: ${name}`);
@@ -791,6 +813,7 @@ export abstract class CrudService<
    * Run a `row` action on one record: its start state and input, then the steps of `ops/<name>/`
    * around the action's `run`, then an audit row. Warnings need `input.confirm === true`.
    */
+  @namesOp((_ctx: unknown, _id: unknown, name: string) => name)
   async perform(ctx: ReqCtx<U>, id: number, name: string, input: Record<string, unknown> = {}, outer?: Transaction): Promise<unknown> {
     const action = this.actionDef(name);
     if ((action.kind ?? 'row') !== 'row') throw new BadRequestException(`${action.label} works on many records: POST /actions/${name}`);
@@ -816,6 +839,7 @@ export abstract class CrudService<
   }
 
   /** `POST /actions/:name`: a `bulk` action on `body.ids`, or a `collection` action. */
+  @namesOp((_ctx: unknown, name: string) => name)
   async performAction(ctx: ReqCtx<U>, name: string, body: Record<string, unknown> = {}, outer?: Transaction): Promise<unknown> {
     const action = this.actionDef(name);
     const { ids, ...input } = body;
@@ -903,6 +927,7 @@ export abstract class CrudService<
   // ---- history and flow ---------------------------------------------------------------
 
   /** Everything that happened to one row, newest first: who, what, which fields changed. */
+  @namesOp(() => 'history')
   async history(ctx: ReqCtx<U>, id: number) {
     await this.findOne(ctx, id, undefined, false, this.softDelete);
     return this.historyRows(ctx, id);
@@ -1060,8 +1085,10 @@ export abstract class CrudService<
       c.signal.throwIfAborted();
       await original();
     };
-    if (!execute) return builtIn();
-    await this.annotate(execute, () => execute.impl.run(c as never, builtIn), c.op);
+    // The built-in change is `step:main` in its statements' tags (as is `original()` inside a `500-execute.ts`).
+    const main = () => withQueryAt({ op: `${this.model.name}.${c.op}`, step: 'main' }, builtIn);
+    if (!execute) return main();
+    await this.annotate(execute, () => execute.impl.run(c as never, main), c.op);
   }
 
   /** The phase's steps in file order; an aborted request (client gone on a read, slot over) stops before the next one. */

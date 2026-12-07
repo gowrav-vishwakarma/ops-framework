@@ -9,6 +9,7 @@ import { SchemaSync } from './tenancy/schema-sync.js';
 import { TenantRunner } from './tenancy/tenant-runner.js';
 import { configureFreshStatistics, memoryThrottle, redisThrottle } from './db/fresh-statistics.js';
 import { failFastRedis } from './cluster/redis.js';
+import { runTagged } from './request/query-source.js';
 
 /**
  * Boot work in order: tables of the control plane, tables of every routed tenant schema, then the
@@ -30,7 +31,11 @@ export class FrameworkBoot implements OnApplicationBootstrap {
     @Optional() private readonly adminCatalog?: AdminCatalogService,
   ) {}
 
-  async onApplicationBootstrap(): Promise<void> {
+  onApplicationBootstrap(): Promise<void> {
+    return runTagged('boot-sync', () => this.boot());
+  }
+
+  private async boot(): Promise<void> {
     // Fresh statistics after big bulk inserts, when the project asks (shared throttle in Redis when given).
     const fresh = this.options.statistics?.afterBulkInsert;
     configureFreshStatistics(fresh, fresh?.redis ? redisThrottle(failFastRedis(fresh.redis.url, 'analyze'), memoryThrottle(), fresh.prefix ?? '') : memoryThrottle());

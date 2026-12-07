@@ -137,6 +137,7 @@ export { installQueryCapture, queryShape } from './logging/query-capture.js';
 // Requests: abort signal (client gone on a read, time slot over), time slots, idempotent saves
 export { Slot } from './request/slot.js';
 export { ClientGone, DEFAULT_SLOTS, RequestTimedOut, requestSignal, slotMs, workOfRequest, type RequestOptions, type SlotName, type WorkDeclaration } from './request/request-work.js';
+export { queryAt, runTagged, withQueryAt, type QueryAt } from './request/query-source.js';
 export { IDEMPOTENCY_HEADER, IdempotencyInterceptor, REPLAYED_HEADER } from './request/idempotency.interceptor.js';
 
 // Reports: the report language (RDL2), its compiler and runner, and the studio routes (`docs/reports.md`)

@@ -3,6 +3,7 @@ import { HttpException, Logger, ServiceUnavailableException } from '@nestjs/comm
 import { ClsServiceManager, type ClsService } from 'nestjs-cls';
 import type { Sequelize } from 'sequelize-typescript';
 import { cancelTagged } from './cancel-queries.js';
+import { queryAt, withoutQueryAt, withQueryAt, type QueryAt } from './query-source.js';
 
 /**
  * How long an endpoint may run: `fast` (CRUD, lookups, saves), `medium` (reports), `slow` (exports, year-end close,
@@ -63,8 +64,10 @@ export class RequestWork {
   deadline: number | null = null;
   /** Queries sent and not answered yet. */
   inFlight = 0;
-  /** The operation (`<Model>.<op>`) and step file running now, named in the request's query tags; none outside a step. */
-  at: { op?: string; step?: string } = {};
+  /** The operation (`<Model>.<op>`) and step file running now (in this async context), named in the request's query tags. */
+  get at(): QueryAt {
+    return queryAt();
+  }
   /**
    * What the request did, for traces and test coverage: every operation it ran (`<Model>.<op>`) and every step file, in
    * order, with the conditional ones its `when` skipped (`ran: false`).
@@ -74,6 +77,7 @@ export class RequestWork {
   private readonly controller = new AbortController();
   private readonly databases = new Map<string, Sequelize>();
   private timer: NodeJS.Timeout | null = null;
+  private request: RoutedRequest | null = null;
   private clientLeft = false;
   private ended = false;
 
@@ -110,16 +114,21 @@ export class RequestWork {
     this.timer = null;
   }
 
+  /** The request it serves: its route pattern is read once the router matched it (guards on: every statement but the first middleware's). */
+  serves(request: RoutedRequest): void {
+    this.request = request;
+  }
+
+  /** `<METHOD> <route pattern>` (`GET /api/sales-invoices/:id`), never the URL's values; undefined before the router matched. */
+  get route(): string | undefined {
+    const pattern = this.request?.route?.path ?? this.request?.routeOptions?.url;
+    return typeof pattern === 'string' && pattern ? `${this.request!.method.toUpperCase()} ${pattern}` : undefined;
+  }
+
   /** Runs a step with its operation and file named in the tag of every statement it sends; the caller's come back after. */
   async within<T>(op: string, step: string, work: () => Promise<T>): Promise<T> {
-    const outer = this.at;
-    this.at = { op, step };
     this.steps.push({ op, step, ran: true });
-    try {
-      return await work();
-    } finally {
-      this.at = outer;
-    }
+    return withQueryAt({ op, step }, work);
   }
 
   /** An operation the request runs (`<Model>.<op>`), whether or not it has step files. */
@@ -159,7 +168,7 @@ export class RequestWork {
    */
   private async cancelRunning(): Promise<void> {
     for (let attempt = 1; attempt <= 5 && this.inFlight > 0; attempt++) {
-      await runOutsideRequest(() => Promise.all([...this.databases.values()].map((sequelize) => cancelTagged(sequelize, this.id)))).catch((error: unknown) =>
+      await runOutsideRequest(() => withoutQueryAt(() => Promise.all([...this.databases.values()].map((sequelize) => cancelTagged(sequelize, this.id))))).catch((error: unknown) =>
         logger.warn(`Cancelling the queries of request ${this.id} failed: ${error instanceof Error ? error.message : String(error)}`),
       );
       if (this.inFlight > 0) await new Promise((resolve) => setTimeout(resolve, 50 * attempt).unref());
@@ -168,6 +177,13 @@ export class RequestWork {
 }
 
 const KEY = 'framework:request';
+
+/** What the work reads of an HTTP request: its method, and its route pattern once matched (Express `route.path`, Fastify `routeOptions.url`). */
+export interface RoutedRequest {
+  method: string;
+  route?: { path?: unknown };
+  routeOptions?: { url?: unknown };
+}
 
 /** The running HTTP request's work, or undefined outside one (jobs, boot, tests). */
 export function currentWork(): RequestWork | undefined {
@@ -201,8 +217,9 @@ export function runOutsideRequest<T>(work: () => Promise<T>): Promise<T> {
  * The CLS middleware's `setup`: every HTTP request gets its work under the request id the CLS generated. A response
  * that closes before it finished means the client went away.
  */
-export function startRequestWork(cls: Pick<ClsService, 'set' | 'getId'>, req: { method: string }, res: { writableFinished: boolean; once(event: 'close' | 'finish', listener: () => void): unknown }): void {
+export function startRequestWork(cls: Pick<ClsService, 'set' | 'getId'>, req: RoutedRequest, res: { writableFinished: boolean; once(event: 'close' | 'finish', listener: () => void): unknown }): void {
   const work = new RequestWork(req.method, cls.getId());
+  work.serves(req);
   cls.set(KEY, work);
   byRequest.set(req, work);
   res.once('finish', () => work.end());

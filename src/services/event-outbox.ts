@@ -15,6 +15,7 @@ import type { EventEnvelope } from './envelope.js';
 import { EventTransport } from './event-transport.js';
 import { ControlInbox, TenantInbox } from './inbox.model.js';
 import { ControlOutbox, TenantOutbox } from './outbox.model.js';
+import { runTagged } from '../request/query-source.js';
 
 type OutboxRow = ControlOutbox | TenantOutbox;
 
@@ -62,11 +63,11 @@ export class EventOutbox implements OnApplicationBootstrap, OnApplicationShutdow
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
-    await this.transport.start(this.dispatcher.subscriptions(), (subscription, envelope) => this.dispatcher.deliver(subscription, envelope));
+    await this.transport.start(this.dispatcher.subscriptions(), (subscription, envelope) => runTagged(`event:${subscription.id}`, () => this.dispatcher.deliver(subscription, envelope)));
     const every = this.options.services?.sweepMs ?? 15_000;
     if (every > 0) {
       this.sweeper = setInterval(() => {
-        if (!this.sweeping) void this.sweep();
+        if (!this.sweeping) void runTagged('outbox-sweep', () => this.sweep());
       }, every);
       this.sweeper.unref();
     }

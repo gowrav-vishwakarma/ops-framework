@@ -309,13 +309,30 @@ order (`steps`: `{ op, step, ran }`, `ran: false` for a conditional step its `wh
 reaches it by the request object, also after the response. For traces and test coverage (which model, action and
 setting branch a test went through); nothing in a request depends on it.
 
-**Cancel by tag.** Every statement a request sends starts with a comment that says who sent it:
-`/* r:<request id> c:<company> op:<Model.op> step:<step file> */` (op and step only while a step runs: the runner names
-them, no stack walk; `*/` in a value is broken up). It is added by one patch of Sequelize's Postgres
-`Query.prototype.run`, installed once per process at boot (`request/query-tag.ts`, as classic does for its SQL
-comments): Sequelize 6 has no hook that can change a statement's text, and the tag must be in the text to reach
-`pg_stat_activity` through RDS Proxy. Outside a request the statement goes untouched. On abort, from another pooled
-connection and outside the request, on every database the request touched:
+**Query tags: where a statement came from, and cancel by tag.** Every statement a request sends starts with a comment
+that says who sent it, so a slow query in the database's monitoring (`pg_stat_activity`, RDS Performance Insights,
+slow-query logs) names its source:
+`/* r:<request id> c:<company> rt:<METHOD route pattern> op:<Model.op> step:<step file> */`, e.g.
+`/* r:9f3a… c:7 rt:GET /api/sales-invoices op:SalesInvoice.list */ SELECT count(…`.
+- `rt` is the route **pattern** (`GET /api/sales-invoices/:id`, never the URL's values), read once the router matched
+  it (Express `route.path`, Fastify `routeOptions.url`): every statement from guards on.
+- `op` is the CRUD operation running, with or without step files: `list` / `list-<view>`, `lookup-<name>`, `read`,
+  `create`, `update`, `delete`, `view-<name>`, an action's name, `history`. A new operation (a step saving another
+  record) names itself; its caller's comes back after.
+- `step` is the step file running (`save/510-after-post-ledger.ts`), or `main` for the built-in change (also
+  `original()` inside a `500-execute.ts`). No `step`: the framework's own reads around the steps.
+- The names live in an async context (`request/query-source.ts`), so work side by side (`Promise.all`) keeps its own.
+- **Background work** (no request) is tagged with its job: `/* job:<name> c:<company> op:… step:… */`. The framework
+  tags its own (`outbox-sweep`, `event:<Subscriber.method>`, `realtime-recheck`, `boot-sync`); an app wraps its jobs
+  in `runTagged('<name>', () => work())` (exported). Any other statement outside a request goes untouched. Name an
+  app's own work inside a request with `withQueryAt({ op: '<Model>.<what>' }, work)`.
+- No user ids or other personal data in a tag; keep names short (`pg_stat_activity` keeps 1,024 characters by
+  default). `*/` in a value is broken up.
+
+The tag is added by one patch of Sequelize's Postgres `Query.prototype.run`, installed once per process at boot
+(`request/query-tag.ts`, as classic does for its SQL comments): Sequelize 6 has no hook that can change a statement's
+text, and the tag must be in the text to reach `pg_stat_activity` through RDS Proxy. On abort, from another pooled
+connection and outside the request (untagged), on every database the request touched:
 `SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE state = 'active' AND query LIKE '/* r:<id> %' AND pid <> pg_backend_pid()`,
 again while a statement is still running. By tag, not by process id: behind RDS Proxy (a pooler) the app never sees
 its connection's server process.

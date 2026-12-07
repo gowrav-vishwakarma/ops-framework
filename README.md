@@ -192,9 +192,9 @@ answer is lost, the idempotency key replays it.
 
 **Cancelling queries behind a pooler (AWS RDS Proxy, PgBouncer).** Behind a pooler the
 app never sees which database process runs its query. So every statement starts with a tag:
-`/* r:<request> c:<company> op:<Model.op> step:<file> */`.
+`/* r:<request> c:<company> rt:<METHOD route> op:<Model.op> step:<file> */`; background work `/* job:<name> … */` (`runTagged`).
 - **Cancel:** an abort cancels the rows of `pg_stat_activity` that carry the tag, from another connection.
-- **Where the tag comes from:** one patch of Sequelize's `Query.prototype.run`. The same tag tells a DBA which step sent a slow query.
+- **Where the tag comes from:** one patch of Sequelize's `Query.prototype.run`. The same tag tells a DBA which route, operation and step (or job) sent a slow query.
 
 **Saves are idempotent.** A client sends `Idempotency-Key: <uuid>` on every write: a new
 UUID per submitted save, the same one on its retries. Ops keeps the key in Redis, scoped

@@ -10,7 +10,8 @@ import { CANCEL_TAGGED_SQL, cancelPattern, cancelTagged, queryTag } from './canc
 import { IdempotencyStore, type IdempotencyRedis } from './idempotency-store.js';
 import { canonicalJson, idempotencyScope, requestHash } from './idempotency.interceptor.js';
 import { installQueryTag, RequestAbortedError } from './query-tag.js';
-import { ClientGone, currentWork, RequestTimedOut, RequestWork, requestSignal, slotMs, startRequestWork, workOfRequest } from './request-work.js';
+import { ClientGone, currentWork, RequestTimedOut, RequestWork, requestSignal, runOutsideRequest, slotMs, startRequestWork, workOfRequest, type RoutedRequest } from './request-work.js';
+import { runTagged, withoutQueryAt, withQueryAt } from './query-source.js';
 import { routeWork, Slot } from './slot.js';
 
 /**
@@ -29,11 +30,11 @@ class FakeResponse extends EventEmitter {
 }
 
 /** Runs `work` inside an HTTP request's context (as the CLS middleware's `setup` starts it), with its work and response. */
-function inRequest<T>(method: string, work: (ctx: { work: RequestWork; res: FakeResponse }) => Promise<T> | T, id = 'a1b2c3d4'): Promise<T> {
+function inRequest<T>(method: string, work: (ctx: { work: RequestWork; res: FakeResponse }) => Promise<T> | T, id = 'a1b2c3d4', req: RoutedRequest = { method }): Promise<T> {
   const cls = ClsServiceManager.getClsService();
   return cls.run(async () => {
     const res = new FakeResponse();
-    startRequestWork({ set: (key: string, value: unknown) => cls.set(key, value), getId: () => id } as never, { method }, res);
+    startRequestWork({ set: (key: string, value: unknown) => cls.set(key, value), getId: () => id } as never, req, res);
     return work({ work: currentWork()!, res });
   });
 }
@@ -249,6 +250,64 @@ describe('query tags', () => {
       '/* r:a1b2c3d4 */ SELECT 4',
     ]);
     expect(queryTag('ab12', { companyId: 7, op: 'Payment.create' })).toBe('/* r:ab12 c:7 op:Payment.create */ ');
+  });
+
+  it('the route pattern (never its values) is in the tag once the router matched it: Express route.path, Fastify routeOptions.url', async () => {
+    const pg = fakeQuery();
+    const req: RoutedRequest & { route?: { path: string } } = { method: 'get' };
+    await inRequest('GET', async () => {
+      await pg.run('SELECT 1');
+      req.route = { path: '/api/sales-invoices/:id' };
+      await pg.run('SELECT 2');
+    }, 'a1b2c3d4', req);
+    await inRequest('POST', () => pg.run('SELECT 3'), 'b2', { method: 'POST', routeOptions: { url: '/api/payments' } });
+    expect(pg.sent).toEqual(['/* r:a1b2c3d4 */ SELECT 1', '/* r:a1b2c3d4 rt:GET /api/sales-invoices/:id */ SELECT 2', '/* r:b2 rt:POST /api/payments */ SELECT 3']);
+    expect(queryTag('ab12', { companyId: 7, route: 'GET /api/a', op: 'A.list', step: 'main' })).toBe('/* r:ab12 c:7 rt:GET /api/a op:A.list step:main */ ');
+  });
+
+  it('work side by side in one request keeps its own operation and step (per async context); a new operation replaces the caller\'s step', async () => {
+    const pg = fakeQuery(5);
+    await inRequest('POST', async ({ work }) => {
+      await Promise.all([
+        work.within('Payment.create', 'save/510-after-post-ledger.ts', () => pg.run('SELECT 1')),
+        work.within('Payment.create', 'save/520-after-stock.ts', () => pg.run('SELECT 2')),
+      ]);
+      await work.within('Payment.create', 'save/530-after-x.ts', () => withQueryAt({ op: 'Account.update' }, () => pg.run('SELECT 3')));
+      // The request's cancel statements name nothing.
+      await work.within('Payment.create', 'save/540-after-y.ts', () => runOutsideRequest(() => withoutQueryAt(() => pg.run('SELECT 4'))));
+    });
+    expect(pg.sent).toEqual([
+      '/* r:a1b2c3d4 op:Payment.create step:save/510-after-post-ledger.ts */ SELECT 1',
+      '/* r:a1b2c3d4 op:Payment.create step:save/520-after-stock.ts */ SELECT 2',
+      '/* r:a1b2c3d4 op:Account.update */ SELECT 3',
+      'SELECT 4',
+    ]);
+  });
+
+  it('background work (runTagged) is tagged with its job, and the operations it runs; other statements outside a request go as they are', async () => {
+    const pg = fakeQuery();
+    await runTagged('outbox-sweep', async () => {
+      await pg.run('SELECT 1');
+      await withQueryAt({ op: 'Stock.recalculate', step: 'main' }, () => pg.run('SELECT 2'));
+    });
+    await withQueryAt({ op: 'X.list' }, () => pg.run('SELECT 3'));
+    expect(pg.sent).toEqual(['/* job:outbox-sweep */ SELECT 1', '/* job:outbox-sweep op:Stock.recalculate step:main */ SELECT 2', 'SELECT 3']);
+  });
+
+  it('a CRUD operation names itself without step files; its built-in change is step:main, in a 500-execute.ts too', async () => {
+    const pg = fakeQuery();
+    const svc = Object.assign(Object.create(CrudService.prototype) as object, {
+      model: { name: 'Payment' },
+      softDelete: false,
+      findOne: () => pg.run('SELECT 1'),
+      historyRows: () => pg.run('SELECT 2'),
+      ops: new OpsRegistry(new Map()),
+    }) as unknown as { history(ctx: object, id: number): Promise<unknown>; runMain(c: object, original: () => Promise<unknown>): Promise<void> };
+    await inRequest('GET', async () => {
+      await svc.history({}, 1);
+      await svc.runMain({ op: 'update', signal: new AbortController().signal }, () => pg.run('UPDATE p'));
+    });
+    expect(pg.sent).toEqual(['/* r:a1b2c3d4 op:Payment.history */ SELECT 1', '/* r:a1b2c3d4 op:Payment.history */ SELECT 2', '/* r:a1b2c3d4 op:Payment.update step:main */ UPDATE p']);
   });
 
   it('two requests at once each tag their own statements', async () => {

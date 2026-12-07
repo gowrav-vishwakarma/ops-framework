@@ -1,9 +1,13 @@
 import { QueryTypes } from 'sequelize';
 import type { Sequelize } from 'sequelize-typescript';
 
-/** Who sent a statement, besides its request: the company, and the operation and step file running it. */
+/** Who sent a statement, besides its request: the company, the route, the operation and step file, or the job. */
 export interface QuerySource {
   companyId?: number | null;
+  /** The request's method and route pattern (`GET /api/sales-invoices/:id`): never its values. */
+  route?: string;
+  /** Background work without a request (`outbox-sweep`). */
+  job?: string;
   /** `<Model>.<operation>` (`Payment.create`). */
   op?: string;
   /** The step file (`save/510-after-post-ledger.ts`). */
@@ -14,12 +18,15 @@ export interface QuerySource {
 const safe = (value: string | number) => String(value).replace(/\*\//g, '* /');
 
 /**
- * The comment every statement of request `id` starts with: `/* r:<id> c:<company> op:<Model.op> step:<file> *\/`, the
- * request first (the cancel matches it by prefix), then who sent it as far as known (op and step only inside a step).
+ * The comment a statement starts with: `/* r:<id> c:<company> rt:<METHOD /route> op:<Model.op> step:<file> *\/`, the
+ * request first (the cancel matches it by prefix), then who sent it as far as known. Background work has no request:
+ * `/* job:<name> c:<company> op:… step:… *\/`.
  */
-export function queryTag(id: string, source: QuerySource = {}): string {
-  const parts = [`r:${safe(id)}`];
+export function queryTag(id: string | null, source: QuerySource = {}): string {
+  const parts = id ? [`r:${safe(id)}`] : [];
+  if (source.job) parts.push(`job:${safe(source.job)}`);
   if (source.companyId) parts.push(`c:${safe(source.companyId)}`);
+  if (source.route) parts.push(`rt:${safe(source.route)}`);
   if (source.op) parts.push(`op:${safe(source.op)}`);
   if (source.step) parts.push(`step:${safe(source.step)}`);
   return `/* ${parts.join(' ')} */ `;

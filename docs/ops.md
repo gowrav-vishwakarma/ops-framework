@@ -379,6 +379,15 @@ A `list/` before step pushes onto `c.where`, `c.include`, or `c.order`. An after
 
 `view-usage/` builds `c.result`. `GET /branches/7/views/usage` returns that object. These steps are read only.
 
+A list answers `{ rows, count }`. The count reads only the joins that can change which records match (`findPage` /
+`pageCount`, exported for an app's own reads): inner joins (`required`, or a `where` without `required`), the
+includes the where names (`$party.name$`, `col()`), and their parents. A left join for a shown column (the company
+pin's `where` with `required: false` too) and `separate` includes are left out, and `count(DISTINCT id)` is used only
+when a kept join can repeat a record (has-many). Raw SQL in the where keeps every join. Sequelize's `findAndCountAll`
+counts through all includes; on 116k invoices with their party, user and branch that took 0.8 to 2.9 s against 40 ms
+for the table alone. `?count=0` reads the page without a count (`count` is left out): the next page of a filter whose
+total the caller already holds.
+
 ## Lookups
 
 A picker in a form (a party, a product, an account) reads `GET /<resource>/lookups/<name>`, declared in the service:

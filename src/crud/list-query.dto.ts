@@ -45,6 +45,15 @@ export class ListQueryDto {
   @IsIn(['ASC', 'DESC', 'asc', 'desc'])
   dir?: string;
 
+  /**
+   * `0`: the page without its count (`count` left out of the answer): the next page of a filter whose total the
+   * caller already holds. Anything else counts. Meant for the HTTP list (`?count=0`); code calling `list()` itself
+   * with it gets no `count` although `Paged` types one.
+   */
+  @IsOptional()
+  @IsIn(['0', '1'])
+  count?: string;
+
   /** `1`: add `_actions` (what the caller can run on each row, and why not) to every row. */
   @IsOptional()
   @IsIn(['0', '1'])
@@ -58,5 +67,6 @@ export class ListQueryDto {
 
 export interface Paged<T> {
   rows: T[];
+  /** The rows the filter matches (left out only when the query said `count: '0'`, see `ListQueryDto.count`). */
   count: number;
 }

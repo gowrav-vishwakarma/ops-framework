@@ -138,6 +138,7 @@ export { installQueryCapture, queryShape } from './logging/query-capture.js';
 export { Slot } from './request/slot.js';
 export { ClientGone, DEFAULT_SLOTS, RequestTimedOut, requestSignal, slotMs, workOfRequest, type RequestOptions, type SlotName, type WorkDeclaration } from './request/request-work.js';
 export { queryAt, runTagged, withQueryAt, type QueryAt } from './request/query-source.js';
+export { countIncludes, findPage, pageCount, referencedPaths, type CountOptions } from './crud/page-count.js';
 export { IDEMPOTENCY_HEADER, IdempotencyInterceptor, REPLAYED_HEADER } from './request/idempotency.interceptor.js';
 
 // Reports: the report language (RDL2), its compiler and runner, and the studio routes (`docs/reports.md`)

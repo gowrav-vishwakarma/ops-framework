@@ -44,6 +44,7 @@ import { guardsFor, RowGuardRegistry, type RowGuard } from './row-guard.js';
 import { runAsOperation, type OperationAccess } from './write-guard.js';
 import { currentWork, type SlotName } from '../request/request-work.js';
 import { withQueryAt } from '../request/query-source.js';
+import { findPage } from './page-count.js';
 
 export type { Attrs, EntityFlow };
 
@@ -438,18 +439,19 @@ export abstract class CrudService<
       attributes: this.listAttributes(),
     };
 
+    const counted = query.count !== '0';
     let result: Paged<M>;
     if (this.ops.steps(op).length === 0) {
-      result = await this.fetchPage(page, deleted);
+      result = await this.fetchPage(page, deleted, undefined, counted);
     } else {
       result = await this.planeTx(async (t) => {
         const c: ListContext<M, Attrs, U> = { ...makeOpBase(this.opEnv(), op, ctx, t), query, ...page, rows: [], total: 0 };
         await this.runSteps(c, false, async () => {
-          const found = await this.fetchPage(c, deleted, t);
+          const found = await this.fetchPage(c, deleted, t, counted);
           c.rows = found.rows;
-          c.total = found.count;
+          c.total = found.count ?? 0;
         });
-        return { rows: c.rows, count: c.total };
+        return (counted ? { rows: c.rows, count: c.total } : { rows: c.rows }) as Paged<M>;
       });
     }
     if (query.actions === '1') await this.withActions(ctx, result.rows);
@@ -492,19 +494,24 @@ export abstract class CrudService<
     page: Pick<ListContext<M, Attrs, U>, 'where' | 'include' | 'order' | 'limit' | 'offset' | 'attributes'>,
     deleted: boolean,
     t?: Transaction,
+    counted = true,
   ): Promise<Paged<M>> {
-    const { rows, count } = await this.model.findAndCountAll({
-      where: { [Op.and]: page.where } as WhereOptions,
-      include: page.include,
-      ...(page.attributes ? { attributes: page.attributes } : {}),
-      order: page.order,
-      limit: page.limit,
-      offset: page.offset,
-      distinct: true,
-      ...(deleted ? { paranoid: false } : {}),
-      ...(t ? { transaction: t } : {}),
-    });
-    return { rows, count };
+    // The count joins only what can change it (`pageCount`), not every include of the page. Not counted (`count=0`):
+    // no `count` in the answer (see `ListQueryDto.count`).
+    return findPage(
+      this.model,
+      {
+        where: { [Op.and]: page.where } as WhereOptions,
+        include: page.include,
+        ...(page.attributes ? { attributes: page.attributes } : {}),
+        order: page.order,
+        limit: page.limit,
+        offset: page.offset,
+        ...(deleted ? { paranoid: false } : {}),
+        ...(t ? { transaction: t } : {}),
+      },
+      counted,
+    ) as Promise<Paged<M>>;
   }
 
   async findOne(ctx: ReqCtx<U>, id: number, t?: Transaction, lock = false, withDeleted = false): Promise<M> {

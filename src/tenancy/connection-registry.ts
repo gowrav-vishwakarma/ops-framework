@@ -10,6 +10,7 @@ import { FRAMEWORK_OPTIONS, type FrameworkOptions } from '../options.js';
 import { FRAMEWORK_FEATURES, PLACEMENT_STORE, type PlacementStore, type ResolvedFeatures } from '../features.js';
 import { installDdlGuard, installQueryGuards } from './guards.js';
 import { installQueryTag } from '../request/query-tag.js';
+import { isRdsProxy, isReusableConnection, markIfPinnedByProxy } from './proxy-pin.js';
 import { bindTenantModels, controlModelsOf, tenantModelsOf } from './model-binding.js';
 
 export const PRIMARY = 'primary';
@@ -21,7 +22,7 @@ export const UNSET_SEARCH_PATH = 'tenant_unset';
 /** RDS Proxy and pgbouncer endpoints refuse startup options such as `search_path`. */
 export function isPooler(uri: string | undefined): boolean {
   if (!uri) return false;
-  return /\.proxy-[a-z0-9]+\.[a-z0-9-]+\.rds\.amazonaws\.com/i.test(uri) || /[?&]pooler=(true|1)/i.test(uri);
+  return isRdsProxy(uri) || /[?&]pooler=(true|1)/i.test(uri);
 }
 
 function needsSsl(uri: string | undefined): boolean {
@@ -36,13 +37,16 @@ function needsSsl(uri: string | undefined): boolean {
  */
 export function connectionOptions(poolMax: number, uri?: string, logging: false | ((sql: string, timing?: number) => void) = false) {
   const pooler = isPooler(uri);
+  const proxy = isRdsProxy(uri);
   const ssl = needsSsl(uri) || pooler;
   return {
     dialect: 'postgres' as const,
     logging,
     benchmark: logging !== false,
     define: { underscored: NAMES.underscored },
-    pool: { max: poolMax, min: 0, idle: 10_000, acquire: 30_000 },
+    // Behind RDS Proxy a client pinned by a long statement is retired at its next checkout (see proxy-pin.ts).
+    pool: { max: poolMax, min: 0, idle: 10_000, acquire: 30_000, ...(proxy ? { validate: isReusableConnection } : {}) },
+    ...(proxy ? { hooks: { afterQuery: markIfPinnedByProxy } } : {}),
     dialectOptions: {
       ...(pooler ? {} : { options: `-c search_path=${UNSET_SEARCH_PATH}` }),
       ...(ssl ? { ssl: { require: true, rejectUnauthorized: false } } : {}),

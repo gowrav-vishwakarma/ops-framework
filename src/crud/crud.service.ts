@@ -27,7 +27,7 @@ import { checkPayload, payloadProblems } from '../payload/check-payload.js';
 import { FRAMEWORK_OPTIONS, type FrameworkOptions } from '../options.js';
 import { permissionDenied, permissionLabel } from '../acl/permission-denied.js';
 import { computeActionStates } from './action-states.js';
-import type { ActionInfo, EntityAction } from './entity-action.js';
+import type { ActionInfo, ActionState, EntityAction } from './entity-action.js';
 import { describeEntityFlow, type EntityFlow } from './flow.js';
 import { Issues } from './issues.js';
 import type { ListQueryDto, Paged } from './list-query.dto.js';
@@ -540,6 +540,27 @@ export abstract class CrudService<
     if (Object.keys(locks).length) row.setDataValue('_locks' as never, locks as never);
     if (options.actions) await this.withActions(ctx, [row]);
     return row;
+  }
+
+  /** The model's name (`Invoice`): how a project finds a model's service among its providers. */
+  get modelName(): string {
+    return this.model.name;
+  }
+
+  /**
+   * The `_actions` of records another read loaded (a project's own list shape, a report row): each record read again
+   * by id within the caller's scope, in one query and in full (the other read may hold only some columns, and a
+   * state worked out from missing columns would be wrong), then judged as `GET ?actions=1` judges it. Ids outside
+   * the scope are left out.
+   */
+  async actionStates(ctx: ReqCtx<U>, ids: readonly number[], t?: Transaction): Promise<Map<number, Record<string, ActionState>>> {
+    const out = new Map<number, Record<string, ActionState>>();
+    const wanted = [...new Set(ids.filter((id) => Number.isInteger(id) && id > 0))];
+    if (!wanted.length) return out;
+    const rows = await this.model.findAll({ where: { [Op.and]: [this.scopeWhere(ctx), { id: { [Op.in]: wanted } }] } as WhereOptions, ...(t ? { transaction: t } : {}) });
+    await this.withActions(ctx, rows);
+    for (const row of rows) out.set(Number(row.get('id')), row.getDataValue('_actions' as never) as Record<string, ActionState>);
+    return out;
   }
 
   /** Adds `_actions` to rows already loaded: what the caller may run on each, and why not. No query per row. */

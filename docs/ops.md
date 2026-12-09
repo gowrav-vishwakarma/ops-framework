@@ -232,6 +232,11 @@ An action also says how the UI shows it. All fields are optional and travel in `
 
 `GET /<resource>?actions=1` adds `_actions` to every row: `{ <name>: { allowed, reason } }`, one entry per action the caller holds plus `update` and `delete`. `allowed` is false with a reason when the row is in the wrong state (`from`), outside the caller's scope, refused by a row guard (a locked period), over a limit or soft deleted, or when `available` says no. When the reason is the caller's rights (no grant, or the row is outside the granted scope), the state also has `denied: 'permission'`: a client shows those apart from a row that cannot take the action (a system record, a wrong state), because only the owner or an administrator can change them. The reason is in words (`You don't have permission to edit account`). It is a hint for buttons; the steps still decide.
 
+A project read of its own shape (a list in another body format, a report's rows) gets the same states from the
+resource's service: `service.actionStates(ctx, ids, t?)` reads those records by id within the caller's scope (one
+query, every column, so a state never rests on a column the other read left out) and answers `Map<id, _actions>`;
+ids outside the scope are left out.
+
 **Edit in the record's current state: `editable(row, ctx)`.** A rule about when a record may be edited at all (a trip
 only while planned, a document until cancelled or while its year is open) goes on the service, not in a row guard (a
 guard also runs on every action's own save, so it would block the record's actions) and not only in a check step (the

@@ -36,12 +36,15 @@ function iso(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
-/** The user's financial year: `fiscalYearStart`, else the one (from 1 April) today is in. */
+/** The user's day (`ReportUser.today`), else the server's UTC day. */
+function todayOf(user: ReportUser | undefined): string {
+  return /^\d{4}-\d{2}-\d{2}$/.test(user?.today ?? '') ? user!.today! : iso(new Date());
+}
+
+/** The user's financial year: `fiscalYearStart`, else the one (from 1 April) the user's today is in. */
 function fiscalYear(user: ReportUser | undefined): { start: string; end: string } {
-  const now = new Date();
-  const start = /^\d{4}-\d{2}-\d{2}$/.test(user?.fiscalYearStart ?? '')
-    ? user!.fiscalYearStart!
-    : `${now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1}-04-01`;
+  const [year, month] = todayOf(user).split('-').map(Number) as [number, number];
+  const start = /^\d{4}-\d{2}-\d{2}$/.test(user?.fiscalYearStart ?? '') ? user!.fiscalYearStart! : `${month >= 4 ? year : year - 1}-04-01`;
   const end = new Date(`${start}T00:00:00Z`);
   end.setUTCFullYear(end.getUTCFullYear() + 1);
   end.setUTCDate(end.getUTCDate() - 1);
@@ -49,10 +52,10 @@ function fiscalYear(user: ReportUser | undefined): { start: string; end: string 
 }
 
 /** `today`, `fyStart`, `fyEnd`, `fyToDate`, `monthStart` → a date. */
-function dateWord(word: unknown, user: ReportUser | undefined): unknown {
+export function dateWord(word: unknown, user: ReportUser | undefined): unknown {
   if (typeof word !== 'string') return word;
   const { start, end } = fiscalYear(user);
-  const today = iso(new Date());
+  const today = todayOf(user);
   if (word === 'today') return today;
   if (word === 'fyStart') return start;
   if (word === 'fyEnd') return end;

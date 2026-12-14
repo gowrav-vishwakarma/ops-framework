@@ -68,8 +68,10 @@ export class MyReportsModule {}
   company. Keep the definition as JSON beside any columns of your own. The framework keeps the rules: names
   (`sales.party.summary`), no two reports with one name, no shipped name, compiled before saving, saved pivots go
   with their report. Ankpal: `ankpal-ops-backend/src/tenant/ReportDefinition/report-store.ts`.
-- **User** (`ReportUserSource`): `{ id, companyId, fiscalYearStart? }` plus whatever your hooks read (role,
-  branch). `fiscalYearStart` (`YYYY-MM-DD`) sets `fyStart` / `fyEnd`; default the year from 1 April.
+- **User** (`ReportUserSource`): `{ id, companyId, fiscalYearStart?, today? }` plus whatever your hooks read (role,
+  branch). `fiscalYearStart` (`YYYY-MM-DD`) sets `fyStart` / `fyEnd`; default the year from 1 April. `today`
+  (`YYYY-MM-DD`): the business's own day in its time zone, for `today`, `fyToDate`, `monthStart` and the default
+  year; default the server's UTC day (in India still yesterday until 05:30: give it).
 - **Row scope** (`rowScope` + `rowScopeSource`): a second narrowing after the company, such as branches. Models with
   the field are scoped by it; a line model reaches it through the header it is named after (`InvoiceLine` →
   `invoice`) or a listed path (`paths`); `free` models (masters) are never scoped. `allowed(user)` answers null for
@@ -144,7 +146,8 @@ and every row under it). An empty `in @list` filters nothing, so an empty multi-
 inputs are always bound, never written into the SQL.
 
 Input defaults may be date words: `today`, `fyStart`, `fyEnd`, `fyToDate`, `monthStart`. Financial years start on
-1 April (`fy`, `fyStart`, the `fy` date bucket); the user's `fiscalYearStart` moves `fyStart` / `fyEnd`.
+1 April (`fy`, `fyStart`, the `fy` date bucket); the user's `fiscalYearStart` moves `fyStart` / `fyEnd`; `today` is the
+user's `today` when given.
 
 ## Routes and payloads
 

@@ -84,6 +84,11 @@ export interface ReportUser {
   companyId: number;
   /** First day of the user's financial year (`YYYY-MM-DD`) for `fyStart` / `fyEnd`; default 1 April of today's. */
   fiscalYearStart?: string;
+  /**
+   * The user's own day (`YYYY-MM-DD`) for `today`, `fyToDate`, `monthStart` and the default year: the business's day in
+   * its time zone. Default the server's UTC day, which in India is still yesterday until 05:30.
+   */
+  today?: string;
 }
 
 /** Who is running: from the request (token, session). */

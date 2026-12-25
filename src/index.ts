@@ -143,4 +143,4 @@ export { IDEMPOTENCY_HEADER, IdempotencyInterceptor, REPLAYED_HEADER } from './r
 
 // Reports: the report language (RDL2), its compiler and runner, and the studio routes (`docs/reports.md`)
 export * from './reports/index.js';
-export { buildColumnFilterClause, buildColumnFilterClauseBind, parseReportSort, reportSortDirection, rowMatchesColumnWhere, scopeColumnWhereToRowFields } from './reports/column-filter.js';
+export { buildColumnFilterClause, buildColumnFilterClauseBind, parseReportSort, reportSortDirection, rowMatchesColumnWhere, scopeColumnWhereToRowFields, splitColumnWhere } from './reports/column-filter.js';

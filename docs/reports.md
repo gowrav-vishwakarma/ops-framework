@@ -167,7 +167,10 @@ A run, field by field:
 - `params`: input values by id; missing ones take the default (date words resolved), a `required` one refuses.
   Lookups take ids (or `{ id }` rows), multi lookups and selects a list.
 - `where`: the grid's filter row on output columns, `{ $and: [{ column: { $iLike | $eq | $gt | $gte | $lt | $lte |
-  $between | $in: value } }] }` (`column-filter.ts`); a column with `filterable: false` is ignored.
+  $between | $in: value } }] }` (`column-filter.ts`); a column with `filterable: false` is ignored. `$ne`, `$notILike` and
+  `$notBetween` deny and keep the rows with no value; several operators on one column all apply, `$and` / `$or` hold a
+  list of them. A read that finds documents by their lines splits the where first (`splitColumnWhere`): "account not
+  Cash" is a document with no Cash line (`NOT EXISTS`), not one with some other line.
 - `sort`: `[{ column, dir }]` on output columns (else the output's sort); groups always sort first.
 - `limit` / `offset`: a page (default `output.pageSize`, 100; at most 5,000; `0` every row up to 50,000). With
   `output.pageBy` they count whole groups and the answer has `groups`.

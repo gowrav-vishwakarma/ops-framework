@@ -26,7 +26,13 @@ function collectWhereConditions(where: unknown): Array<Record<string, unknown>> 
   return out;
 }
 
-/** `bindValue` returns the placeholder text for a value (`:name` for replacements, `$n` for bind params). */
+/** The operators that say "not", each with the one it denies. */
+const DENIES: Readonly<Record<string, string>> = { $ne: '$eq', $notIn: '$in', $notILike: '$iLike', $notLike: '$like', $notBetween: '$between' };
+
+/**
+ * One column's operators as SQL: several in one object all apply (`{ $gte, $lte }`), and `$and` / `$or` hold a list of
+ * such objects. A denying operator keeps the rows with no value: an empty name is not "Cash".
+ * `bindValue` returns the placeholder text for a value (`:name` for replacements, `$n` for bind params). */
 function sequelizeOpToSqlGeneric(
   expr: string,
   opValue: unknown,
@@ -37,21 +43,34 @@ function sequelizeOpToSqlGeneric(
   if (typeof opValue !== 'object' || Array.isArray(opValue)) {
     return `${expr} = ${bindValue(opValue)}`;
   }
-  const opObj = opValue as Record<string, unknown>;
-  const op = Object.keys(opObj)[0];
-  const value = opObj[op as string];
-  if (op == null || value === undefined || value === null || value === '') return null;
+  const parts = Object.entries(opValue)
+    .map(([op, value]) => oneOpToSql(expr, op, value, bindValue, useAnyForArrays))
+    .filter((part): part is string => part !== null);
+  if (parts.length < 2) return parts[0] ?? null;
+  return `(${parts.join(' AND ')})`;
+}
 
+function oneOpToSql(expr: string, op: string, value: unknown, bindValue: (value: unknown) => string, useAnyForArrays: boolean): string | null {
+  if (value === undefined || value === null || value === '') return null;
+  if (op === '$and' || op === '$or') {
+    const parts = (Array.isArray(value) ? value : [value])
+      .map((part) => sequelizeOpToSqlGeneric(expr, part, bindValue, useAnyForArrays))
+      .filter((part): part is string => part !== null);
+    return parts.length ? `(${parts.join(op === '$or' ? ' OR ' : ' AND ')})` : null;
+  }
+  const denied = DENIES[op];
+  if (denied) {
+    const sql = oneOpToSql(expr, denied, value, bindValue, useAnyForArrays);
+    return sql && `(${sql}) IS NOT TRUE`;
+  }
   if (op === '$iLike' || op === '$like' || op === '$contains' || op === '$startsWith' || op === '$endsWith') {
     return `${expr}::text ILIKE ${bindValue(value)}`;
   }
-  if (op === '$in' || op === '$notIn') {
+  if (op === '$in') {
     const arr = Array.isArray(value) ? value : [value];
-    if (arr.length === 0) return null;
-    if (useAnyForArrays) {
-      return `${op === '$notIn' ? 'NOT ' : ''}(${expr} = ANY(${bindValue(arr)}))`;
-    }
-    return `${expr} ${op === '$in' ? 'IN' : 'NOT IN'} (${bindValue(arr)})`;
+    // A typed word that is none of the choices: no row has it.
+    if (arr.length === 0) return 'FALSE';
+    return useAnyForArrays ? `${expr} = ANY(${bindValue(arr)})` : `${expr} IN (${bindValue(arr)})`;
   }
   if (op === '$eq') {
     return `${expr} = ${bindValue(value)}`;
@@ -96,10 +115,12 @@ function sequelizeOpToSql(
   return sequelizeOpToSqlGeneric(expr, opValue, bindValue, false);
 }
 
+/** `paramPrefix` names the values bound: give each clause of one query its own. */
 export function buildColumnFilterClause(
   where: unknown,
   fieldToExpr: (field: string) => string | null,
   replacements: Record<string, unknown>,
+  paramPrefix = 'colFilter',
 ): string {
   const conditions = collectWhereConditions(where);
   const clauses: string[] = [];
@@ -108,10 +129,34 @@ export function buildColumnFilterClause(
     if (!field) return;
     const expr = fieldToExpr(field);
     if (!expr) return;
-    const sql = sequelizeOpToSql(expr, condition[field], replacements, `colFilter${index}`);
+    const sql = sequelizeOpToSql(expr, condition[field], replacements, `${paramPrefix}${index}`);
     if (sql) clauses.push(sql);
   });
   return clauses.length ? clauses.join(' AND ') : '';
+}
+
+/**
+ * A where for a document found by its lines, in two parts. `matching`: what one line must be. `excluded`: what no line
+ * may be, each denial turned into what it denies (`{ $ne: 'Cash' }` gives `{ $eq: 'Cash' }`), since "account not Cash" is
+ * a document without a Cash line, not one with some other line. Use as `EXISTS (matching) AND NOT EXISTS (excluded)` for
+ * each.
+ */
+export function splitColumnWhere(where: unknown): { matching: { $and: Array<Record<string, unknown>> }; excluded: Array<Record<string, unknown>> } {
+  const matching: Array<Record<string, unknown>> = [];
+  const excluded: Array<Record<string, unknown>> = [];
+  const add = (field: string, given: unknown): void => {
+    if (!given || typeof given !== 'object' || Array.isArray(given)) {
+      matching.push({ [field]: given });
+      return;
+    }
+    for (const [op, value] of Object.entries(given)) {
+      if (op === '$and' && Array.isArray(value)) for (const part of value) add(field, part);
+      else if (DENIES[op]) excluded.push({ [field]: { [DENIES[op]]: value } });
+      else matching.push({ [field]: { [op]: value } });
+    }
+  };
+  for (const condition of collectWhereConditions(where)) for (const [field, value] of Object.entries(condition)) add(field, value);
+  return { matching: { $and: matching }, excluded };
 }
 
 /** Same as buildColumnFilterClause for hooks that pass positional `bind` params instead of replacements. */
@@ -156,10 +201,18 @@ function valueMatchesOp(rowValue: unknown, opValue: unknown): boolean {
   if (typeof opValue !== 'object' || Array.isArray(opValue)) {
     return String(rowValue ?? '') === String(opValue);
   }
-  const opObj = opValue as Record<string, unknown>;
-  const op = Object.keys(opObj)[0];
-  const value = opObj[op as string];
-  if (op == null || value === undefined || value === null || value === '') return true;
+  return Object.entries(opValue).every(([op, value]) => valueMatchesOneOp(rowValue, op, value));
+}
+
+function valueMatchesOneOp(rowValue: unknown, op: string, value: unknown): boolean {
+  if (value === undefined || value === null || value === '') return true;
+  if (op === '$and' || op === '$or') {
+    const parts = Array.isArray(value) ? value : [value];
+    if (!parts.length) return true;
+    return op === '$or' ? parts.some((part) => valueMatchesOp(rowValue, part)) : parts.every((part) => valueMatchesOp(rowValue, part));
+  }
+  const denied = DENIES[op];
+  if (denied) return !valueMatchesOneOp(rowValue, denied, value);
 
   const asText = String(rowValue ?? '');
   const asNum = Number(rowValue);
@@ -180,10 +233,6 @@ function valueMatchesOp(rowValue: unknown, opValue: unknown): boolean {
   if (op === '$in') {
     const arr = Array.isArray(value) ? value : [value];
     return arr.some((item) => String(item) === asText);
-  }
-  if (op === '$notIn') {
-    const arr = Array.isArray(value) ? value : [value];
-    return !arr.some((item) => String(item) === asText);
   }
   if (op === '$between') {
     const range = Array.isArray(value)

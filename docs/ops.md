@@ -58,6 +58,14 @@ ops/list/dto.ts        GET / query (a list-<view> falls back to it)
 - Without a `dto.ts`, a `crudController` create / update is held to the controller's `create` / `update` class the same way, and an action to its `input:` class (with `off`: unknown fields kept, as before payloads were held).
 - Hand-written controllers: use `PayloadPipe` as the app's global pipe (`new PayloadPipe(strict, refuse)`). It holds bodies and queries typed with a class to it; bodies typed `Object` (a `Record`, an interface) pass untouched, so give every body a class.
 
+### The contract as OpenAPI
+
+`collectRoutes(app, 'api', skip?)` lists every route with the payload class of its body and query, a CRUD resource's
+routes expanded into one entry per operation and action, and a `gap` where a body has no class. `openApi(routes,
+{ title, version, customValidators })` turns that into an OpenAPI 3.1 document (one schema per payload class) and also
+returns what it cannot say yet: gaps, two classes sharing a name, validators without a schema. A project runs both in
+a script and keeps the document in git, so a payload change shows in review.
+
 ## Step files
 
 ```
@@ -484,6 +492,9 @@ The options (`FrameworkOptions`) carry the rest:
 | `logging.queryHeader` | `true`: every answer carries `x-ops-queries` (statements the request sent) and `x-ops-ms` (time in the server), counted per request by the query guard. For development and test servers (a performance harness reads them); default off |
 | `logging.queryCapture` | a folder: every distinct statement (by its shape: literals and placeholders out) is saved once per schema as `<dir>/<schema>/<hash>.json` with the SQL as run and its `bind` / `replacements`, for a script that `EXPLAIN`s them in every schema (missing indexes, slow plans). Never fails a query. Development and test servers only; default off |
 | `logging.sql`, `logging.steps` | every SQL statement with its time, on every pool (`SQL:<dbKey>`, debug level; `sqlLogger(options, 'primary')` for the app's own connection), and each step and flow file with its time (debug; `OPS_TRACE=1` too) |
+
+**A Redis connection of the project's own:** wrap it in `quietRedisErrors(client, name)`: an outage is logged once and
+again when it is back, not on every retry.
 
 ## Tenancy
 

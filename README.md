@@ -314,6 +314,9 @@ from a real e2e run (post-dated cheques). It is a sample, not a full run.
 
 Section 6.4 of the playbook explains how the report is built.
 
-When the framework changes, update [`docs/ops.md`](docs/ops.md) in the same change.
+What changed, and what an app has to do when it updates: [`CHANGELOG.md`](CHANGELOG.md).
+
+When the framework changes, update [`docs/ops.md`](docs/ops.md), and `CHANGELOG.md` when an app
+can see the change, in the same change.
 That file is the reference for steps, actions, flows, tenancy, services, migrations,
 ACL, guards and the admin plane.

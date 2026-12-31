@@ -4,7 +4,7 @@ import { InjectConnection } from '@nestjs/sequelize';
 import type { Model, ModelStatic } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 import { PARTITION } from '../tenancy/partition.js';
-import type { ReportCatalogOptions, ReportRowScopeOptions, ReportsConfig } from './options.js';
+import type { ReportCatalogOptions, ReportRowDocuments, ReportRowScopeOptions, ReportsConfig } from './options.js';
 import { REPORTS_CONFIG } from './tokens.js';
 
 export type CatalogFieldType = 'number' | 'text' | 'date' | 'datetime' | 'boolean' | 'json' | 'enum';
@@ -43,8 +43,9 @@ export interface CatalogScope {
   /** Shared by every company (the partition's `exempt` list): read with no company condition. Else a model without
    * the column is refused, so a model a project forgot to partition never reads other companies' rows. */
   companyShared?: boolean;
-  /** Row scope (`reports.rowScope`): `own` has the scope field, `path` reaches it through `rowPath`, `none` is not scoped. */
-  row: 'own' | 'path' | 'none';
+  /** Row scope (`reports.rowScope`): `own` has the scope field, `path` reaches it through `rowPath`, `document` through the
+   * document its type and id name (`rowDocuments`), `none` is not scoped. */
+  row: 'own' | 'path' | 'document' | 'none';
   /** `own`: the scope field's column (the first of `rowColumns`). */
   rowColumn?: string;
   /** `own`: every scope column; any of them is enough (`rowScope.fields`). */
@@ -52,6 +53,8 @@ export interface CatalogScope {
   /** Not scoped on purpose: a master every scope shares (`rowScope.free`). */
   rowShared?: boolean;
   rowPath?: string;
+  /** `document`: the row's type and id columns, and the types each document model answers to (`rowScope.documents`). */
+  rowDocuments?: { typeColumn: string; idColumn: string; models: Array<{ model: string; types: string[] }> };
   /** Soft delete: a flag column true when deleted (`reports.catalog.softDeleteFlags`), or a paranoid timestamp. */
   softDelete: { column: string; kind: 'flag' | 'timestamp' } | null;
 }
@@ -77,7 +80,8 @@ export interface ModelCatalog {
 
 /** The catalog as the browser gets it: no table or scope column names. */
 export interface PublicCatalogModel extends Omit<CatalogModel, 'table' | 'scope'> {
-  scope: { company: boolean; row: CatalogScope['row']; rowPath?: string; softDelete: boolean };
+  /** `path`: scoped through another model (a header, or the document the row names). */
+  scope: { company: boolean; row: 'own' | 'path' | 'none'; rowPath?: string; softDelete: boolean };
 }
 
 /** Fields that never reach a report, whatever the model. A project adds its own (`hiddenFields`). */
@@ -143,7 +147,7 @@ export class ReportCatalogService {
       models: Object.values(models)
         .map(({ table: _table, scope, ...rest }): PublicCatalogModel => ({
           ...rest,
-          scope: { company: scope.company !== null, row: scope.row, ...(scope.rowPath ? { rowPath: scope.rowPath } : {}), softDelete: scope.softDelete !== null },
+          scope: { company: scope.company !== null, row: scope.row === 'document' ? 'path' : scope.row, ...(scope.rowPath ? { rowPath: scope.rowPath } : {}), softDelete: scope.softDelete !== null },
         }))
         .sort((a, b) => a.label.localeCompare(b.label)),
     };
@@ -248,6 +252,12 @@ export function buildReportCatalog(statics: Record<string, ModelStatic<Model>>, 
   if (rows) {
     for (const entry of Object.values(models)) {
       if (entry.scope.row !== 'none' || free.has(entry.name)) continue;
+      const documents = rows.documents?.[entry.name];
+      if (documents) {
+        entry.scope.row = 'document';
+        entry.scope.rowDocuments = rowDocuments(entry, documents, models);
+        continue;
+      }
       const header =
         rows.paths?.[entry.name] ??
         entry.relations.find(
@@ -262,6 +272,21 @@ export function buildReportCatalog(statics: Record<string, ModelStatic<Model>>, 
 
   const version = createHash('sha1').update(JSON.stringify(models)).digest('hex').slice(0, 12);
   return { version, models, ...(rows?.unscoped ? { unscoped: rows.unscoped } : {}), ...(rows ? { rowLabel: rows.label ?? scopeLabel(rows.field) } : {}) };
+}
+
+/** A model's `rowScope.documents` as columns; a name that does not exist, or a document with no scope of its own, stops the boot. */
+function rowDocuments(entry: CatalogModel, documents: ReportRowDocuments, models: Record<string, CatalogModel>): NonNullable<CatalogScope['rowDocuments']> {
+  const columnOf = (attr: string) => {
+    const field = entry.fields.find((one) => one.name === attr);
+    if (!field) throw new Error(`reports.rowScope.documents: ${entry.name} has no ${attr}`);
+    return field.column;
+  };
+  const typesOf = new Map<string, string[]>();
+  for (const [type, model] of Object.entries(documents.models)) {
+    if (models[model]?.scope.row !== 'own') throw new Error(`reports.rowScope.documents: ${entry.name} ${type}: ${model} has no scope field of its own`);
+    typesOf.set(model, [...(typesOf.get(model) ?? []), type]);
+  }
+  return { typeColumn: columnOf(documents.type), idColumn: columnOf(documents.id), models: [...typesOf].map(([model, types]) => ({ model, types })) };
 }
 
 /** Words for a scope from its field: `branchId` → branch / branches, `regionCode` → region code / region codes. */

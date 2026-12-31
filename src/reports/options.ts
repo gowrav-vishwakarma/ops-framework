@@ -57,6 +57,13 @@ export interface ReportCatalogOptions {
   softDeleteFlags?: readonly string[];
 }
 
+/** The document a row belongs to: the fields holding its type and id, and the model of each type. */
+export interface ReportRowDocuments {
+  type: string;
+  id: string;
+  models: Readonly<Record<string, string>>;
+}
+
 export interface ReportRowScopeOptions {
   /** The scope field on models (`branchId`). */
   field: string;
@@ -69,6 +76,13 @@ export interface ReportRowScopeOptions {
    * of either branch. Their lines reach them through `paths` (or by name) as for one field.
    */
   fields?: Readonly<Record<string, readonly string[]>>;
+  /**
+   * A model whose rows belong to one of several documents, named by a type and an id on the row (a commission:
+   * `{ type: 'voucherType', id: 'voucherId', models: { SI: 'SalesInvoice', RC: 'Receipt' } }`): a row is read by a user
+   * who may read its document. Each document has the scope field (or `fields`). A row of a type not listed is not read
+   * under a scoped right.
+   */
+  documents?: Readonly<Record<string, ReportRowDocuments>>;
   /**
    * A model a scoped user reads that is not scoped (not `free`, no field, no path): `read` (default) reads it whole;
    * `refuse` refuses the report, so a model left out of the mapping fails closed.

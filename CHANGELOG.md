@@ -31,3 +31,7 @@ Append only: oldest first, each change an app can see or use added at the end un
 ## 2026-12-25
 
 - Report column filters: "not" filters (`$ne`, `$notILike`, `$notBetween`, `$notIn`) apply and keep rows with no value; several operators on one column all apply; an empty pick list (`$in: []`) finds nothing. `splitColumnWhere` for documents found by their lines. **Do:** a caller that sent `$in: []` meaning "no filter" leaves the filter out instead.
+
+## 2026-12-31
+
+- Reports: `rowScope.documents`, a model scoped by the document each row names by type and id (a commission of an invoice, a receipt or a note) [`docs/reports.md`, Row scope].

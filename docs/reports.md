@@ -78,7 +78,11 @@ export class MyReportsModule {}
   all, else the values (empty: none). An input marked `branchScope: true` narrows it, never widens it.
   A model scoped by several fields, any of them enough, lists them in `fields` (a transfer
   `{ Transfer: ['fromBranchId', 'toBranchId'] }`: a user of either branch reads it, `(from IN ids OR to IN ids)`; its
-  lines reach both through their header). A model with none of these (not free, no field, no path) is read whole by
+  lines reach both through their header). A model whose rows each belong to one of several documents, named by a type
+  and an id, lists them in `documents` (`{ Commission: { type: 'voucherType', id: 'voucherId', models: { SI:
+  'SalesInvoice', RC: 'Receipt' } } }`): a row is read by a user who may read its document; a type not listed is read
+  only by a user of every branch, and a document without a scope field of its own stops the boot.
+  A model with none of these (not free, no field, no path, no documents) is read whole by
   default; `unscoped: 'refuse'` refuses such a read under a scoped right instead, so a model left out of the mapping
   fails closed (a user who reads every branch is never refused). A stage marked `branchScope: 'none'` stays unscoped.
   The scope's words in refusals are the project's: `label: { one: 'region', many: 'regions' }`, else from the field

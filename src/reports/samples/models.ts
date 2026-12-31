@@ -221,4 +221,17 @@ export class Memo extends TenantModel {
   text: string;
 }
 
-export const SAMPLE_MODELS = [Branch, Party, Category, Product, Invoice, InvoiceLine, Payment, StockMove, Transfer, TransferLine, Memo];
+/** A salesperson's bonus on an invoice or a transfer, named by type and id: scoped by that document (`rowScope.documents`). */
+@Table(tenantTable('bonuses', [], naming))
+export class Bonus extends TenantModel {
+  @Column({ type: DataType.TEXT, allowNull: false })
+  documentType: string;
+
+  @Column({ type: DataType.INTEGER, allowNull: false })
+  documentId: number;
+
+  @Column({ type: DataType.DECIMAL(18, 2), allowNull: false })
+  amount: number;
+}
+
+export const SAMPLE_MODELS = [Branch, Party, Category, Product, Invoice, InvoiceLine, Payment, StockMove, Transfer, TransferLine, Memo, Bonus];

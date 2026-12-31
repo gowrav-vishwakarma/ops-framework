@@ -1,7 +1,7 @@
 import { ExpressionError, expressionNames, parseExpression } from '../expr/parse.js';
 import { compileSql, SqlBinder } from '../expr/sql.js';
 import { periodSpanParams, resolvePeriods, type Rdl2ResolvedPeriod } from './periods.js';
-import type { CatalogModel, ModelCatalog } from './catalog.js';
+import type { CatalogModel, CatalogScope, ModelCatalog } from './catalog.js';
 import { computedKind, StageError, type StageSql } from './stages.js';
 import type {
   Rdl2AggregateFn,
@@ -301,12 +301,25 @@ function compileSource(stage: Rdl2SourceStage, ctx: ReportCompileContext, column
     const ids = ctx.binder.bind(ctx.scope.rowIds.length > 0 ? ctx.scope.rowIds : [null]);
     // Any of the model's scope columns is enough: `(a IN ids OR b IN ids)`.
     const within = (alias: string, model: CatalogModel): string | null => {
+      if (model.scope.row === 'document' && model.scope.rowDocuments) return ofDocument(alias, model.scope.rowDocuments);
       const columns = model.scope.rowColumns ?? (model.scope.rowColumn ? [model.scope.rowColumn] : []);
       if (!columns.length) return null;
       const parts = columns.map((col) => `${alias}.${quoteIdent(col)} IN (${ids})`);
       return parts.length === 1 ? parts[0]! : `(${parts.join(' OR ')})`;
     };
-    if (base.scope.row === 'own') {
+    // The document the row names by type and id is in scope. A deleted document's rows are the row's own matter, so only
+    // the company and the scope are asked of it; a type not listed matches nothing.
+    const ofDocument = (alias: string, { typeColumn, idColumn, models }: NonNullable<CatalogScope['rowDocuments']>): string => {
+      const parts = models.map(({ model, types }) => {
+        const document = ctx.catalog.models[model]!;
+        companyGuard(document, stage.id);
+        const conditions = [`d."id" = ${alias}.${quoteIdent(idColumn)}`, within('d', document)!];
+        if (document.scope.company) conditions.push(`d.${quoteIdent(document.scope.company)} = ${ctx.binder.bind(ctx.scope.companyId)}`);
+        return `(${alias}.${quoteIdent(typeColumn)} IN (${ctx.binder.bind(types)}) AND EXISTS (SELECT 1 FROM ${table(ctx, document)} d WHERE ${conditions.join(' AND ')}))`;
+      });
+      return parts.length ? `(${parts.join(' OR ')})` : 'FALSE';
+    };
+    if (base.scope.row === 'own' || base.scope.row === 'document') {
       const condition = within('t0', base);
       if (condition) where.push(condition);
     } else if (base.scope.row === 'path' && base.scope.rowPath) {

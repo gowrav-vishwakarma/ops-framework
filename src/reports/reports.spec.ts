@@ -123,6 +123,46 @@ describe('reports', () => {
   });
 
   /*
+   * A row of one of several documents, named by its type and id (`rowScope.documents`): read by a user who may read that
+   * document, each by its own scope columns. A type not listed reads nothing under a scoped right.
+   */
+  it('narrows a model by the document each row names; a wrong mapping stops the boot', () => {
+    const sequelize = new Sequelize({ dialect: 'postgres', logging: false, database: 'x', username: 'x', password: 'x' });
+    sequelize.addModels(SAMPLE_MODELS);
+    const build = (models: Record<string, string>, type = 'documentType') =>
+      buildReportCatalog(sequelize.models as never, { softDeleteFlags: [] }, {
+        field: 'branchId',
+        free: ['Branch', 'Party', 'Product', 'Category'],
+        fields: { Transfer: ['fromBranchId', 'toBranchId'] },
+        documents: { Bonus: { type, id: 'documentId', models } },
+        unscoped: 'refuse',
+      });
+    const mapped = build({ sale: 'Invoice', pos: 'Invoice', transfer: 'Transfer' });
+    expect(mapped.models.Bonus!.scope).toMatchObject({
+      row: 'document',
+      rowDocuments: { typeColumn: 'document_type', idColumn: 'document_id', models: [{ model: 'Invoice', types: ['sale', 'pos'] }, { model: 'Transfer', types: ['transfer'] }] },
+    });
+
+    const report = { lang: 'rdl2', name: 't.bonus', title: 'Bonus', params: [], stages: [{ kind: 'source', id: 'rows', model: 'Bonus', fields: [{ as: 'x', path: 'amount' }] }] } as never as Report;
+    const run = (rowIds: number[] | null) => {
+      const binder = new SqlBinder();
+      return { sql: compileStages(report, { catalog: mapped, scope: { ...scope, rowIds }, params: {}, binder }).withSql, values: Object.values(binder.replacements) };
+    };
+    const one = run([1, 2]);
+    expect(one.sql).toMatch(
+      /\(t0\."document_type" IN \(:p\d+\) AND EXISTS \(SELECT 1 FROM "tenant_x"\."invoices" d WHERE d\."id" = t0\."document_id" AND d\."branch_id" IN \(:p\d+\) AND d\."company_id" = :p\d+\)\) OR \(/,
+    );
+    expect(one.sql).toMatch(/"transfers" d WHERE d\."id" = t0\."document_id" AND \(d\."from_branch_id" IN \(:p\d+\) OR d\."to_branch_id" IN \(:p\d+\)\)/);
+    expect(one.values).toEqual(expect.arrayContaining([['sale', 'pos'], ['transfer'], [1, 2]]));
+    // A user of every branch reads every row, one of no document too.
+    expect(run(null).sql).not.toContain('EXISTS');
+
+    expect(() => build({ memo: 'Memo' })).toThrow('reports.rowScope.documents: Bonus memo: Memo has no scope field of its own');
+    expect(() => build({ sale: 'Nope' })).toThrow('Nope has no scope field');
+    expect(() => build({ sale: 'Invoice' }, 'kind')).toThrow('reports.rowScope.documents: Bonus has no kind');
+  });
+
+  /*
    * The company (the partition) always fails closed: a model without the partition column is read only when it is
    * shared by every company (the partition's `exempt` list); otherwise a report reading it, directly or through a join,
    * is refused, whatever the row scope.

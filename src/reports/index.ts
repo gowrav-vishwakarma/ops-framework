@@ -2,7 +2,7 @@ export * from './language.js';
 export { buildReportCatalog, humanize, ReportCatalogService, type CatalogField, type CatalogFieldType, type CatalogModel, type CatalogRelation, type CatalogScope, type ModelCatalog, type PublicCatalogModel } from './catalog.js';
 export { compileStages, quoteIdent, ReportCompileError, type Rdl2Compiled, type ReportCompileContext, type ReportScope } from './compiler.js';
 export { reportLimits, sizeBytes, type ResolvedReportLimits } from './limits.js';
-export type { ReportAction, ReportCatalogOptions, ReportLimits, ReportRowScopeOptions, ReportRowScopeSource, ReportsConfig, ReportStore, ReportUser, ReportUserSource, ReportWrite, StoredReport } from './options.js';
+export type { ReportAction, ReportCatalogOptions, ReportLimits, ReportRowDocuments, ReportRowScopeOptions, ReportRowScopeSource, ReportsConfig, ReportStore, ReportUser, ReportUserSource, ReportWrite, StoredReport } from './options.js';
 export { bareOutput, outputNeeds, pruneReport } from './prune.js';
 export { groupedRunSql, type GroupedRunSql } from './summary.js';
 export { periodLabel, periodSpanParams, resolvePeriods, type Rdl2ResolvedPeriod } from './periods.js';

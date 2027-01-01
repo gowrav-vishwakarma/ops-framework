@@ -41,6 +41,18 @@ describe('database refusals as answers', () => {
     expect(body(new ValidationError('x', [new (ValidationErrorItem as unknown as new (...args: unknown[]) => ValidationErrorItem)('name cannot be null', 'notNull violation', 'name', null)]))).toMatchObject({ errors: { name: ['name cannot be null'] } });
   });
 
+  it('a refusal thrown as a bare text still carries a message: a body too large in plain words', () => {
+    const answers: Array<{ status: number; json: unknown }> = [];
+    const res = { headersSent: false, status: (status: number) => ({ json: (json: unknown) => answers.push({ status, json }) }) };
+    const filter = new ErrorAnswerFilter();
+    for (const thrown of [new HttpException('request entity too large', 413), new HttpException('Unexpected token', 400), new HttpException({ message: 'As thrown' }, 422)]) filter.catch(thrown, { switchToHttp: () => ({ getResponse: () => res }) } as never);
+    expect(answers).toEqual([
+      { status: 413, json: { statusCode: 413, message: 'This is too large to save at once' } },
+      { status: 400, json: { statusCode: 400, message: 'Unexpected token' } },
+      { status: 422, json: { message: 'As thrown' } },
+    ]);
+  });
+
   it('anything else is a 500 with a reference only; an HttpException passes as thrown', () => {
     const answers: Array<{ status: number; json: unknown }> = [];
     const res = { headersSent: false, status: (status: number) => ({ json: (json: unknown) => answers.push({ status, json }) }) };

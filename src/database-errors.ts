@@ -81,6 +81,17 @@ export function databaseErrorAnswer(error: unknown, unique: readonly UniqueAnswe
 }
 
 /**
+ * A refusal as screens read it: always with a `message`. The body reader's own refusals (a body too large, not JSON) come
+ * as a bare text, which a screen cannot tell from no reason at all.
+ */
+function refusalBody(known: HttpException): string | object {
+  const answer = known.getResponse();
+  if (typeof answer !== 'string') return answer;
+  const status = known.getStatus();
+  return { statusCode: status, message: status === 413 ? 'This is too large to save at once' : answer };
+}
+
+/**
  * Every answer is either an `HttpException` as thrown, a database refusal mapped by
  * `databaseErrorAnswer`, or a plain 500 with a reference: internals (SQL, stack, messages) go to the
  * log under that reference, never to the client. A request that was stopped (its slot ran out) answers why it
@@ -103,7 +114,7 @@ export class ErrorAnswerFilter implements ExceptionFilter {
     const known = stopped?.aborted && stopped.reason instanceof HttpException ? stopped.reason : error instanceof HttpException ? error : databaseErrorAnswer(error, this.unique);
     if (known) {
       if (!(error instanceof HttpException)) this.logger.warn(`${(error as Error).name}: ${(error as Error).message}`);
-      res.status(known.getStatus()).json(known.getResponse());
+      res.status(known.getStatus()).json(refusalBody(known));
       return;
     }
     const reference = randomUUID().slice(0, 8);
